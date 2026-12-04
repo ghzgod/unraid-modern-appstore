@@ -108,6 +108,12 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- The Info drawer follows its own request instead of a 30 second timer. A
+  slow server shows Still loading and the drawer still opens; a real error
+  shows at once with the reason (connection lost, server error, expired
+  login).
+
+##2026.12.04
 - An app's Info drawer no longer fails to load after paging through the
   catalog. Background date and download lookups are limited to three at a
   time, are dropped once their page is gone, and pause while a drawer loads.

@@ -1720,6 +1720,9 @@ body.asga-active #sidenavContent.asga-drawer-wait::after {
   letter-spacing: 0.1em; text-transform: uppercase;
   color: color-mix(in srgb, var(--text-color, #f2f2f2) 60%, transparent);
 }
+/* past ten seconds the request is still out and still being waited on (see
+   drawerCheck in inject.js); the word says so rather than the panel giving up */
+body.asga-active #sidenavContent.asga-drawer-wait.asga-drawer-slow::after { content: 'Still loading'; }
 /* the word alone for anyone who asked their OS for less motion; a wheel that
    does not turn says nothing a static ring can */
 @media (prefers-reduced-motion: reduce) {

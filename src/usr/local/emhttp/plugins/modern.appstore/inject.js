@@ -994,21 +994,109 @@
       // The drawer's request goes first: the background lane stops and frees
       // its sockets until this one has landed (see bgFetch).
       bgHold(true);
+      drawerHeldAt = Date.now();
+      wireDrawerRequest();
+      drawerXhr = null; drawerSent = false;
+      if (host) host.classList.remove('asga-drawer-slow');
       clearTimeout(holdDrawer.t);
-      // A reply that never lands is a failure to say so, not a blank panel
-      // dressed up as one that finished.
-      holdDrawer.t = setTimeout(drawerFailed, 30000);
+      holdDrawer.t = setTimeout(drawerCheck, DRAWER_SLOW_MS);
     }
     function showDrawer() {
       clearTimeout(holdDrawer.t);
       var host = document.getElementById('sidenavContent');
-      if (host) host.classList.remove('asga-drawer-wait');
+      if (host) host.classList.remove('asga-drawer-wait', 'asga-drawer-slow');
       bgHold(false);
+    }
+
+    // CA's own request for the drawer, watched directly.
+    //
+    // The panel used to decide it had failed from a clock alone: no content
+    // 30 seconds after the click meant "Details did not load". A clock cannot
+    // tell a request that failed from one that is still working, and on a busy
+    // server CA's getPopupDescription can run past 30 seconds (it reads every
+    // container's state from Docker and, for a plugin, downloads the .plg to
+    // read its version), so a drawer that was about to arrive was declared
+    // dead, and one that really had failed made the reader wait the whole 30
+    // seconds to hear it. CA sends the request with $.post, so jQuery's global
+    // ajax events see it go out and come back with its status:
+    //   - an error status or an unreadable answer shows the failure at once,
+    //     with the reason;
+    //   - an answer that arrived is shown even if the panel's own mutation
+    //     watch missed it;
+    //   - a request still in flight keeps the wheel, says "Still loading"
+    //     after DRAWER_SLOW_MS, and only gives up at DRAWER_GIVEUP_MS, the
+    //     point past which nothing the drawer does should still be running.
+    var DRAWER_SLOW_MS = 10000, DRAWER_GIVEUP_MS = 90000;
+    var drawerXhr = null, drawerSent = false, drawerHeldAt = 0;
+    function isDrawerPost(o) {
+      return /community\.applications\/include\/exec\.php/.test((o && o.url) || '') &&
+        /(^|&)action=(getPopupDescription|getRepoDescription)(&|$)/.test(typeof o.data === 'string' ? o.data : '');
+    }
+    function wireDrawerRequest() {
+      var jq = window.jQuery;
+      if (!jq || document.body.__asgaDrawerXhr) return;
+      document.body.__asgaDrawerXhr = true;
+      jq(document).ajaxSend(function (ev, xhr, o) {
+        if (!isDrawerPost(o)) return;
+        var host = document.getElementById('sidenavContent');
+        if (!host || !host.classList.contains('asga-drawer-wait')) return;
+        drawerXhr = xhr; drawerSent = true;
+      });
+      jq(document).ajaxComplete(function (ev, xhr) {
+        if (xhr !== drawerXhr) return;
+        drawerXhr = null;
+        // CA's own done() handler, which writes the drawer, has already run by
+        // the time jQuery fires this; the check waits one tick so the panel's
+        // mutation pass lands first and shows the finished frame itself.
+        setTimeout(function () { drawerAnswered(xhr); }, 0);
+      });
+    }
+    function drawerAnswered(xhr) {
+      var host = document.getElementById('sidenavContent');
+      if (!host || !host.classList.contains('asga-drawer-wait')) return;
+      if (drawerClosed()) { showDrawer(); return; }
+      var why = drawerError(xhr);
+      if (why) { drawerFailure(host, why); return; }
+      // CA answered and wrote the panel; whatever the mutation watch made of
+      // it, the reader sees the answer now
+      if (host.children.length) showDrawer();
+      else drawerFailure(host, 'The server answered with no details for this app.');
+    }
+    function drawerError(xhr) {
+      var st = xhr.status;
+      if (st === 0) return 'The connection to the server was lost.';
+      if (st >= 400) return 'The server answered with error ' + st + '.';
+      var j = xhr.responseJSON;
+      if (!j) {
+        try { j = JSON.parse(xhr.responseText); } catch (e) { j = null; }
+      }
+      if (!j) return 'The server sent back something other than the app\'s details. Your login may have expired; reload the page.';
+      if (j.error) return 'The server refused the request: ' + j.error;
+      return '';
+    }
+    // The clock, now only a backstop for what the request itself cannot say.
+    function drawerCheck() {
+      var host = document.getElementById('sidenavContent');
+      if (!host || !host.classList.contains('asga-drawer-wait')) return;
+      if (drawerClosed()) { showDrawer(); return; }
+      var waited = Date.now() - drawerHeldAt;
+      if (!drawerSent) {
+        // CA waits half a second before it asks; ten without a request
+        // means the opener itself never ran
+        drawerFailure(host, 'The request for this app was never sent. Reload the page and try again.');
+        return;
+      }
+      if (waited >= DRAWER_GIVEUP_MS) {
+        drawerFailure(host, 'The server did not answer within ' + Math.round(DRAWER_GIVEUP_MS / 1000) + ' seconds.');
+        return;
+      }
+      host.classList.add('asga-drawer-slow');
+      holdDrawer.t = setTimeout(drawerCheck, Math.min(5000, DRAWER_GIVEUP_MS - waited));
     }
     // Closed while it was still loading: CA's closeSidebar() blanks the panel
     // the same way an opening drawer does, so the panel being hidden is what
-    // tells the two apart. The hold is released rather than left to its 30s
-    // failsafe, which would keep the background lane stopped for nothing and
+    // tells the two apart. The hold is released rather than left to its
+    // backstop clock, which would keep the background lane stopped for nothing and
     // then write a failure into a panel nobody can see.
     function drawerClosed() {
       var nav = document.querySelector('.sidenav');
@@ -1067,12 +1155,6 @@
       pill('Close', '', function () { try { window.closeSidebar(); } catch (e) {} });
       box.appendChild(h); box.appendChild(why); box.appendChild(row);
       host.appendChild(box);
-    }
-    function drawerFailed() {
-      var host = document.getElementById('sidenavContent');
-      if (!host || !host.classList.contains('asga-drawer-wait')) return;
-      if (drawerClosed()) { showDrawer(); return; }
-      drawerFailure(host, 'The server did not answer within 30 seconds.');
     }
     // The one way the grid opens CA's drawer, so the app it is showing is
     // always recorded. Everything the drawer does on our side (see
