@@ -130,6 +130,84 @@
     // never refires a request that already came back empty.
     var regDates = {};
 
+    // One lane for every lookup this file makes in the background (registry
+    // dates, ghcr pull counts, arrival dates, icon tones, star scans).
+    //
+    // The webGUI is served over HTTP/1.1, where a browser opens at most six
+    // sockets to one host, and CA's drawer request is a plain POST to that
+    // same host. Each render used to start its own four-wide date queue and
+    // never stop it, so turning a few pages left dozens of lastupdate.php and
+    // ghcrdl.php calls (up to 8s each) holding all six sockets. CA's
+    // getPopupDescription then sat in the browser's own queue behind them
+    // until the drawer's 30s failsafe said it had not loaded.
+    //
+    // So: at most BG_LANES of these run at once, a job whose app has left the
+    // page is dropped before it starts, the same URL is never asked twice at
+    // once, and while a drawer is loading the lane stops and aborts what it
+    // has in flight so the drawer gets a free socket. Aborted jobs go back to
+    // the front of the queue; the server caches every answer, so the repeat
+    // is cheap. bgFetch resolves with the parsed JSON, null on any failure,
+    // or BG_DROPPED when the job was skipped as stale.
+    var BG_LANES = 3;
+    var BG_DROPPED = {};
+    var bgQueue = [], bgLive = [], bgByKey = {}, bgPaused = false;
+    function bgFetch(url, init, stale) {
+      var key = (init && init.body) ? null : url;
+      if (key && bgByKey[key]) return bgByKey[key].promise;
+      var job = { url: url, init: init || {}, stale: stale, key: key };
+      job.promise = new Promise(function (res) { job.resolve = res; });
+      if (key) bgByKey[key] = job;
+      bgQueue.push(job);
+      bgPump();
+      return job.promise;
+    }
+    function bgSettle(job, value) {
+      if (job.key) delete bgByKey[job.key];
+      job.resolve(value);
+    }
+    function bgPump() {
+      while (!bgPaused && bgLive.length < BG_LANES && bgQueue.length) {
+        var job = bgQueue.shift();
+        if (job.stale && job.stale()) { bgSettle(job, BG_DROPPED); continue; }
+        bgStart(job);
+      }
+    }
+    function bgStart(job) {
+      // Each attempt is its own token, so the rejection of an attempt that
+      // bgHold aborted (which lands a tick later) is told apart from the
+      // answer to the retry that replaced it.
+      var attempt = { ctl: (typeof AbortController === 'function') ? new AbortController() : null };
+      job.attempt = attempt;
+      bgLive.push(job);
+      var init = {};
+      for (var k in job.init) init[k] = job.init[k];
+      if (attempt.ctl) init.signal = attempt.ctl.signal;
+      var finish = function (value) {
+        if (job.attempt !== attempt) return;   // aborted and requeued by bgHold
+        job.attempt = null;
+        var i = bgLive.indexOf(job);
+        if (i >= 0) bgLive.splice(i, 1);
+        bgSettle(job, value);
+        bgPump();
+      };
+      fetch(job.url, init)
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(finish, function () { finish(null); });
+    }
+    // On while a drawer is loading, off once it has landed or failed.
+    function bgHold(on) {
+      bgPaused = on;
+      if (!on) { bgPump(); return; }
+      for (var i = bgLive.length - 1; i >= 0; i--) {
+        var job = bgLive[i], attempt = job.attempt;
+        if (!attempt || !attempt.ctl) continue;
+        job.attempt = null;
+        attempt.ctl.abort();
+        bgLive.splice(i, 1);
+        bgQueue.unshift(job);
+      }
+    }
+
     function loadViews(cb) {
       fetch(PREFIX + 'pinned.php?_=' + Date.now())
         .then(function (r) { return r.ok ? r.json() : null; })
@@ -313,7 +391,6 @@
     function hasTrend(k) { return function (a) { return a[k] != null && a[k] > 0; }; }
     function hasPct(k) { return function (a) { return pct(a, k) > 0; }; }
     function hasRise(a) { return rise(a) > 1; }
-    function hasStars(a) { return a.s != null && a.s > 0; }
     function hasRate(a) { return rate(a) > 0; }
     // Spotlight: CA's RecommendedDate, 0 meaning the app was never recommended
     function hasSpotlight(a) { return a.rd > 0; }
@@ -575,13 +652,12 @@
       // answers a token-less POST with an empty 200 rather than an error
       var toneParams = new URLSearchParams();
       toneParams.set('u', JSON.stringify(batch));
-      fetch(PREFIX + 'icontone.php', {
+      bgFetch(PREFIX + 'icontone.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         credentials: 'same-origin',
         body: csrfBody(toneParams)
-      }).then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) {
+      }).then(function (j) {
           batch.forEach(function (u) {
             var lum = (j && j[u] !== undefined) ? j[u] : -1;
             toneMap[u] = lum;
@@ -911,10 +987,13 @@
     var lastDrawerOpen = null;
     function holdDrawer() {
       var host = document.getElementById('sidenavContent');
-      if (host) host.classList.add('asga-drawer-wait');
+      if (host) { host.classList.add('asga-drawer-wait'); host.classList.remove('asga-drawer-failed'); }
       // An already empty panel gives CA's blanking nothing to change, so no
       // mutation will ever announce it; waiting for one would hide the answer.
       drawerAwaitBlank = !!host && (host.children.length > 0 || host.textContent.trim() !== '');
+      // The drawer's request goes first: the background lane stops and frees
+      // its sockets until this one has landed (see bgFetch).
+      bgHold(true);
       clearTimeout(holdDrawer.t);
       // A reply that never lands is a failure to say so, not a blank panel
       // dressed up as one that finished.
@@ -924,50 +1003,76 @@
       clearTimeout(holdDrawer.t);
       var host = document.getElementById('sidenavContent');
       if (host) host.classList.remove('asga-drawer-wait');
+      bgHold(false);
     }
-    // What finished looks like. CA closes an app drawer with its Details table
-    // and a maintainer profile with its statistics table, so either one standing
-    // in the panel means its render has landed. The check runs at the end of the
-    // observer's own pass, after this file has moved what it moves, so the frame
-    // the reader finally sees is the finished one rather than CA's.
-    // The old test (waiting for CA's Details or statistics table) left the
-    // panel blank for good when CA never answered. CA fills the panel with ONE
-    // html() call, after blanking it, so the first content after the blank is
-    // the answer: the drawer, or on failure a plain sentence, which is shown
-    // with a Retry button rather than bare.
+    // Closed while it was still loading: CA's closeSidebar() blanks the panel
+    // the same way an opening drawer does, so the panel being hidden is what
+    // tells the two apart. The hold is released rather than left to its 30s
+    // failsafe, which would keep the background lane stopped for nothing and
+    // then write a failure into a panel nobody can see.
+    function drawerClosed() {
+      var nav = document.querySelector('.sidenav');
+      return !!nav && !nav.classList.contains('sidenavShow');
+    }
+    // What finished looks like. CA fills the panel with ONE html() call, after
+    // blanking it, so the first content after the blank is the answer: the
+    // drawer, or on failure a plain sentence, which is shown in the failure
+    // panel rather than bare. The check runs at the end of the observer's own
+    // pass, after this file has moved what it moves, so the frame the reader
+    // finally sees is the finished one rather than CA's.
     function drawerReady() {
       var host = document.getElementById('sidenavContent');
-      if (!host || !host.classList.contains('asga-drawer-wait')) return;
+      if (!host) return;
+      // CA's answer can still land after the failsafe gave up; once it has
+      // replaced the failure panel the panel's centring goes with it.
+      if (host.classList.contains('asga-drawer-failed') && !host.querySelector('.asga-drawer-fail')) {
+        host.classList.remove('asga-drawer-failed');
+      }
+      if (!host.classList.contains('asga-drawer-wait')) return;
+      if (drawerClosed()) { showDrawer(); return; }
       var text = host.textContent.trim();
       if (!host.children.length && !text) { drawerAwaitBlank = false; return; }
       if (drawerAwaitBlank) return;
       if (!host.children.length) { drawerFailure(host, text); return; }
       showDrawer();
     }
-    // The failure panel: a message and one button. Retry re-runs the opener
-    // that produced the drawer; with none recorded it can only close the panel.
-    function drawerFailure(host, message) {
+    // The failure panel: what happened, why, and what can be done about it.
+    // Retry re-runs the opener that produced the drawer and is offered only
+    // when one was recorded; Close is always there, since a drawer that did
+    // not load has no close bar of its own.
+    function drawerFailure(host, reason) {
       showDrawer();
       host.textContent = '';
+      host.classList.add('asga-drawer-failed');
       var box = document.createElement('div');
       box.className = 'asga-drawer-fail';
-      var p = document.createElement('p');
-      p.textContent = message;
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'asga-drawer-retry';
-      b.textContent = lastDrawerOpen ? 'Retry' : 'Close';
-      b.addEventListener('click', function () {
-        if (lastDrawerOpen) lastDrawerOpen();
-        else try { window.closeSidebar(); } catch (e) {}
-      });
-      box.appendChild(p); box.appendChild(b);
+      box.setAttribute('role', 'alert');
+      var h = document.createElement('p');
+      h.className = 'asga-drawer-fail-title';
+      h.textContent = 'Details did not load';
+      var why = document.createElement('p');
+      why.className = 'asga-drawer-fail-why';
+      why.textContent = reason;
+      var row = document.createElement('div');
+      row.className = 'asga-drawer-fail-actions';
+      var pill = function (label, cls, fn) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'asga-drawer-pill ' + cls;
+        b.textContent = label;
+        b.addEventListener('click', fn);
+        row.appendChild(b);
+      };
+      if (lastDrawerOpen) pill('Retry', 'asga-drawer-pill-lead', function () { lastDrawerOpen(); });
+      pill('Close', '', function () { try { window.closeSidebar(); } catch (e) {} });
+      box.appendChild(h); box.appendChild(why); box.appendChild(row);
       host.appendChild(box);
     }
     function drawerFailed() {
       var host = document.getElementById('sidenavContent');
       if (!host || !host.classList.contains('asga-drawer-wait')) return;
-      drawerFailure(host, 'Details did not load.');
+      if (drawerClosed()) { showDrawer(); return; }
+      drawerFailure(host, 'The server did not answer within 30 seconds.');
     }
     // The one way the grid opens CA's drawer, so the app it is showing is
     // always recorded. Everything the drawer does on our side (see
@@ -1338,6 +1443,11 @@
         safely(drawerReady);
       }
       new MutationObserver(fixups).observe(host, { childList: true, subtree: true });
+      // Closing a drawer that is still loading changes nothing inside the
+      // panel (CA blanked it already), so only the drawer's own show/hide
+      // class says it happened; drawerReady releases the hold on it.
+      var nav = document.querySelector('.sidenav');
+      if (nav) new MutationObserver(function () { safely(drawerReady); }).observe(nav, { attributes: true, attributeFilter: ['class'] });
       fixups();
       wireDrawerNav();
     }
@@ -1451,7 +1561,7 @@
     // else whichever of the app's own links points at github.com. Plugins
     // carry no docker repository to read an owner off, which is why the
     // Project and plugin URLs are asked as well.
-    var GH_OWNER_RE = /(?:github\.com|raw\.githubusercontent\.com)\/([^\/?#]+)\//i;
+    var GH_OWNER_RE = /(?:github\.com|raw\.githubusercontent\.com)\/([^/?#]+)\//i;
     function ghOwner(a) {
       if (!a) return '';
       if (a.rp && a.rp.indexOf('/') > 0) return a.rp.split('/')[0];
@@ -2302,7 +2412,7 @@
     // plugins open CA's plugin-install page. Same targets CA uses, just forced
     // into a new tab.
     function installApp(tile) {
-      var p = tile.getAttribute('data-apppath'), ty = tile.getAttribute('data-type'), pu = tile.getAttribute('data-plugurl');
+      var p = tile.getAttribute('data-apppath'), ty = tile.getAttribute('data-type');
       if (tile.getAttribute('data-incompatible')) return;
       if (ty === 'plugin') {
         // plugins: let CA drive its own plugin install (its flow differs from docker)
@@ -2353,12 +2463,11 @@
       var paths = Object.keys(addedPending);
       if (!paths.length) return;
       var batch = paths.slice(0, 60);
-      fetch(PREFIX + 'addeddate.php', {
+      bgFetch(PREFIX + 'addeddate.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.csrf_token || '' },
         body: JSON.stringify({ p: batch })
-      }).then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) {
+      }).then(function (j) {
           batch.forEach(function (p) {
             addedMap[p] = (j && j[p] !== undefined) ? j[p] : -1;
             delete addedPending[p];
@@ -3345,16 +3454,20 @@
     // so those cards land here with an empty right-hand slot. lastupdate.php
     // can resolve all of them from the registry that actually hosts the
     // image, same as a drawer open already does for one app at a time; this
-    // walks the page that just painted and asks for the rest of it. Capped at
-    // 4 requests in flight because this is a background fill behind a page
-    // the user is already reading, not something that should open dozens of
-    // sockets at once. The server caches each repo's answer, so paging back
-    // and forth through the catalog costs nothing after the first pass.
+    // walks the page that just painted and asks for the rest of it, through
+    // the shared background lane (see bgFetch). A lookup for an app that has
+    // left the page by the time its turn comes is dropped unasked, and
+    // re-queued if the reader pages back. The server caches each repo's
+    // answer, so paging back and forth costs nothing after the first pass.
     function fillMissingDates() {
       try {
         var gen = renderGen;
-        var queue = [];
         var has = Object.prototype.hasOwnProperty;
+        var offPage = function (a) { return function () { return pageItemsNow.indexOf(a) < 0; }; };
+        var ask = function (a, url, done) {
+          bgFetch(PREFIX + url + '?repo=' + encodeURIComponent(a.ri), null, offPage(a))
+            .then(function (j) { if (j !== BG_DROPPED) done(a, j); });
+        };
         for (var i = 0; i < pageItemsNow.length; i++) {
           var a = pageItemsNow[i];
           if (!a || a.ty !== 'docker' || !a.ri) continue;
@@ -3362,30 +3475,18 @@
             // already asked this session; a real answer still needs painting
             // onto this card, since a freshly rendered tile has lost the text
             if (has.call(regDates, a.ri)) { if (regDates[a.ri]) paintFilledDate(a, regDates[a.ri], gen); }
-            else queue.push({ a: a, url: 'lastupdate.php', done: dateDone });
+            else ask(a, 'lastupdate.php', dateDone);
           }
-          if (needsGhcrCount(a) && !has.call(ghcrDl, a.ri)) {
-            queue.push({ a: a, url: 'ghcrdl.php', done: dlDone });
-          }
+          if (needsGhcrCount(a) && !has.call(ghcrDl, a.ri)) ask(a, 'ghcrdl.php', dlDone);
         }
-        function dateDone(job, j) {
-          var ts = (j && j.ts) || 0; regDates[job.a.ri] = ts;
-          if (ts) paintFilledDate(job.a, ts, gen);
+        function dateDone(a, j) {
+          var ts = (j && j.ts) || 0; regDates[a.ri] = ts;
+          if (ts) paintFilledDate(a, ts, gen);
         }
-        function dlDone(job, j) {
-          var n = (j && typeof j.n === 'number') ? j.n : null; ghcrDl[job.a.ri] = n;
-          if (n != null) paintFilledDl(job.a, n, gen);
+        function dlDone(a, j) {
+          var n = (j && typeof j.n === 'number') ? j.n : null; ghcrDl[a.ri] = n;
+          if (n != null) paintFilledDl(a, n, gen);
         }
-        var pump = function () {
-          if (!queue.length) return;
-          var job = queue.shift();
-          fetch(PREFIX + job.url + '?repo=' + encodeURIComponent(job.a.ri))
-            .then(function (r) { return r.ok ? r.json() : null; })
-            .catch(function () { return null; })
-            .then(function (j) { job.done(job, j); pump(); });
-        };
-        var n = Math.min(4, queue.length);
-        for (var k = 0; k < n; k++) pump();
       } catch (e) {}
     }
     // Community Applications counts Docker Hub pulls only, so an image on
@@ -3466,13 +3567,11 @@
       }
       want.forEach(function (p) { scanAsked[p] = 1; });
       scanInFlight = true;
-      fetch(PREFIX + 'scanpage.php', {
+      bgFetch(PREFIX + 'scanpage.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.csrf_token || '' },
         body: JSON.stringify({ paths: want, force: !!force })
       })
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .catch(function () { return null; })
         .then(function (j) {
           scanInFlight = false;
           setRefreshSpin(false);
