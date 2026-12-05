@@ -108,6 +108,13 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- An app's Info drawer no longer fails to load after paging through the
+  catalog. Background date and download lookups are limited to three at a
+  time, are dropped once their page is gone, and pause while a drawer loads.
+- A drawer that does fail to load shows its message, Retry and Close in the
+  centre of the panel, styled to match the drawer.
+
+##2026.11.24
 - Refreshing the Apps page no longer waits behind Community Applications'
   "Updating Content" window: the grid, search box and category menu appear
   right away, and the app list loads several times faster.
