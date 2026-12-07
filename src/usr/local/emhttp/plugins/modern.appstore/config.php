@@ -24,10 +24,12 @@
 if (!function_exists('gas_scan_days')) {
 
 // Only the intervals the cron line below can express, so a hand-edited config
-// cannot write a schedule that never fires.
+// cannot write a schedule that never fires. A string, because '6h', '12h' and
+// 'off' sit alongside the day counts; the key keeps its old name so an existing
+// config still reads.
 function gas_scan_days($v) {
-    $v = (int)$v;
-    return in_array($v, [1, 2, 3, 7], true) ? $v : 1;
+    $v = is_string($v) ? trim($v) : (string)(int)$v;
+    return in_array($v, ['6h', '12h', '1', '2', '3', '7', 'off'], true) ? $v : '1';
 }
 
 // The grid's own SORT_OPTS list, mirrored here so a hand-edited config cannot
@@ -65,17 +67,23 @@ function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanD
     @mkdir($datadir, 0755, true);
 }
 
-function gas_write_cron($path, $scanDays = 1) {
+function gas_write_cron($path, $scanDays = '1') {
     $php = "php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php";
     $scanDays = gas_scan_days($scanDays);
     // A full scan on the chosen interval, plus an hourly check that pulls only
     // NEWLY published app-store repos (it bypasses the manual-refresh cooldown).
-    // The trending orders are differences between two full scans, so the
-    // interval is also the finest trending window that can hold any data: on a
-    // three-day schedule the "today" window compares a star count against
-    // itself and every app reads as zero.
-    $day = ($scanDays === 1) ? "*" : "*/$scanDays";
-    $lines = "0 4 $day * * $php >/dev/null 2>&1\n23 * * * * $php --new-only 1 >/dev/null 2>&1\n";
+    // 'off' drops the full-scan line but keeps the hourly one, so new apps
+    // still get a count. The trending orders are differences between two full
+    // scans, so the interval is also the finest trending window that can hold
+    // any data: on a three-day schedule the "today" window compares a star
+    // count against itself and every app reads as zero.
+    if ($scanDays === '6h')       $full = "0 */6 * * *";
+    elseif ($scanDays === '12h')  $full = "0 4,16 * * *";
+    elseif ($scanDays === 'off')  $full = null;
+    elseif ($scanDays === '1')    $full = "0 4 * * *";
+    else                          $full = "0 4 */$scanDays * *";
+    $lines = ($full === null ? "" : "$full $php >/dev/null 2>&1\n")
+           . "23 * * * * $php --new-only 1 >/dev/null 2>&1\n";
     file_put_contents($path, $lines);
     @exec("/usr/local/sbin/update_cron 2>/dev/null");
 }
@@ -124,7 +132,7 @@ function gas_read_cfg($path) {
         'service'       => $cfg['SERVICE'] ?? 'enabled',
         'notifications' => (($cfg['NOTIFICATIONS'] ?? 'enabled') === 'disabled') ? 'disabled' : 'enabled',
         'datadir'       => $cfg['DATA_DIR'] ?? '/boot/config/plugins/modern.appstore',
-        'scandays'      => (string)gas_scan_days($cfg['SCAN_DAYS'] ?? 1),
+        'scandays'      => gas_scan_days($cfg['SCAN_DAYS'] ?? '1'),
         'defaultsort'   => gas_default_sort($cfg['DEFAULT_SORT'] ?? 'new'),
         'cardsperrow'   => (string)$cardsPerRow,
         'hideincompatible' => (($cfg['HIDE_INCOMPATIBLE'] ?? 'no') === 'yes') ? 'yes' : 'no',

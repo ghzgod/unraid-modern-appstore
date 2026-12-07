@@ -3,14 +3,14 @@
  * Unraid Modern App Store: manual refresh trigger.
  *
  * Launches the fetcher in the background (with --manual so its time is
- * recorded) and returns JSON. Enforces a 3-day cooldown between MANUAL
- * refreshes (the 6-hourly cron is unaffected). Writes an immediate
+ * recorded) and returns JSON. Enforces a one-hour cooldown between MANUAL
+ * refreshes (the scheduled scan is unaffected). Writes an immediate
  * progress.json so the bar appears at once. The fetcher's flock makes a
  * duplicate launch a harmless no-op.
  */
 header('Content-Type: application/json');
 
-const COOLDOWN = 3 * 86400;
+const COOLDOWN = 3600;
 $base = '/usr/local/emhttp/plugins/modern.appstore';
 $php  = $base . '/fetch_stars.php';
 $cfg  = @parse_ini_file('/boot/config/plugins/modern.appstore/modern.appstore.cfg') ?: [];

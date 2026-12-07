@@ -108,6 +108,14 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- The star refresh schedule now has Every 6 hours, Every 12 hours and Off
+  options. Off still checks hourly for newly published apps.
+- Refresh everything is now allowed once an hour instead of once every 3
+  days.
+- Star counts for the apps on screen refresh after time away, scaled to how
+  long you were gone and to your schedule.
+
+##2026.12.07
 - The Apps page shows a loading box in the centre while the catalog loads,
   instead of a blank page. It says which step it is on and closes the moment
   the grid appears.
@@ -1071,13 +1079,17 @@ CRON=/boot/config/plugins/modern.appstore/modern.appstore.cron
 # Full scan on the configured interval, plus an hourly check that only pulls
 # NEWLY published repos. The interval is read back from the config so an
 # install never overwrites the schedule the user chose on the settings page.
-SCAN_DAYS=$(sed -n 's/^SCAN_DAYS="\([0-9]*\)".*/\1/p' "$CFG" 2>/dev/null)
+SCAN_DAYS=$(sed -n 's/^SCAN_DAYS="\([0-9a-z]*\)".*/\1/p' "$CFG" 2>/dev/null)
+# 'off' writes no full-scan line at all; the hourly new-apps line below stays.
 case "$SCAN_DAYS" in
-  2|3|7) SCAN_DAY_FIELD="*/$SCAN_DAYS" ;;
-  *)     SCAN_DAY_FIELD="*" ;;
+  6h)    SCAN_FULL="0 */6 * * *" ;;
+  12h)   SCAN_FULL="0 4,16 * * *" ;;
+  2|3|7) SCAN_FULL="0 4 */$SCAN_DAYS * *" ;;
+  off)   SCAN_FULL="" ;;
+  *)     SCAN_FULL="0 4 * * *" ;;
 esac
 {
-  echo "0 4 $SCAN_DAY_FIELD * * php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php >/dev/null 2>&1"
+  if [ -n "$SCAN_FULL" ]; then echo "$SCAN_FULL php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php >/dev/null 2>&1"; fi
   echo '23 * * * * php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php --new-only 1 >/dev/null 2>&1'
 } > "$CRON"
 /usr/local/sbin/update_cron 2>/dev/null

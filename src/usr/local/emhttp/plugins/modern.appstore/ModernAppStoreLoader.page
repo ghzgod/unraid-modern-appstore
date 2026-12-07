@@ -16,7 +16,9 @@ if (($gas['SERVICE'] ?? 'disabled') === 'enabled') {
     $gas_jsv  = @filemtime("$gas_base/inject.js")  ?: time();
     $gas_cssv = @filemtime("$gas_base/inject.css") ?: time();
     $gas_has  = !empty(trim($gas['TOKEN'] ?? '')) ? 'true' : 'false';
-    echo "<script>window.__modernAppStore={hasToken:$gas_has,settingsUrl:'/Settings/ModernAppStore'};</script>\n";
+    // sanitised against the allowed list, never the raw cfg text
+    $gas_every = in_array(trim($gas['SCAN_DAYS'] ?? '1'), ['6h', '12h', '1', '2', '3', '7', 'off'], true) ? trim($gas['SCAN_DAYS'] ?? '1') : '1';
+    echo "<script>window.__modernAppStore={hasToken:$gas_has,settingsUrl:'/Settings/ModernAppStore',scanEvery:'$gas_every'};</script>\n";
     echo "<link rel='stylesheet' type='text/css' href='/plugins/modern.appstore/inject.css?v=$gas_cssv'>\n";
     /* Class <html> inline, before CA's markup is parsed, so its stock grid,
        sort row and Results-Per-Page button never paint and then disappear.
