@@ -733,6 +733,27 @@
       feedWaits++;
       setTimeout(function () { loadApps(function () { render(); waitForFeed(); }); }, FEED_POLL_MS);
     }
+    // CA checks its feed on every Apps visit and, when the feed has moved,
+    // downloads it again and rewrites its catalog, usually seconds after this
+    // grid has painted from the copy already on disk. Without this the new
+    // apps only showed on the next visit. Watches the catalog file's time for
+    // two minutes after load and reloads the grid once when it changes; CA
+    // deletes the file while it downloads, so a 0 means "still downloading".
+    var FEED_WATCH_MS = 3000, FEED_WATCH_MAX = 40;
+    function watchFeedSync(n) {
+      n = n || 0;
+      if (n >= FEED_WATCH_MAX || !stamps.feed) return;
+      setTimeout(function () {
+        fetch(PREFIX + 'applist.php?stamp=1&_=' + Date.now())
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            var at = (j && j.feedAt) || 0;
+            if (at && at !== stamps.feed) loadApps(function () { render(); });
+            else watchFeedSync(n + 1);
+          })
+          .catch(function () { watchFeedSync(n + 1); });
+      }, FEED_WATCH_MS);
+    }
     // The feed carries the same app under multiple templates (e.g. a repo and a
     // mirror), so the grid showed duplicates. Collapse by name+author, keeping
     // the richer record (has an icon, then the longer description).
@@ -5185,6 +5206,18 @@
       // chrome for good, so the same class lands on a timer whatever else does
       // or does not occur.
       setTimeout(markReady, 15000);
+      // The loading box the loader put up (inject.css hides it at markReady).
+      // Its second line names the step in flight; a slow first load is almost
+      // always applist.php rebuilding its cached catalog after a feed or star
+      // update, so that is what the late message says.
+      var bootSub = document.querySelector('#asga-boot .asga-boot-sub');
+      if (bootSub) {
+        bootSub.textContent = 'Reading the app catalog…';
+        setTimeout(function () {
+          if (!document.documentElement.classList.contains('asga-ready'))
+            bootSub.textContent = 'Still reading the app catalog. The first load after a catalog update takes longer.';
+        }, 5000);
+      }
       triggerNewScan();
       // Both answers before the first paint. The pin and installed sets used
       // to be fetched without waiting, so a card could be painted with Install
@@ -5211,6 +5244,7 @@
           try { window.getCategories(); } catch (e) {}
         }
         waitForFeed();   // no-op unless CA's catalog is still being downloaded
+        watchFeedSync(); // no-op unless the catalog was already there to paint from
         var main = document.querySelector('.mainArea') || document.body;
         var pending = false;
         var mo = new MutationObserver(function () {

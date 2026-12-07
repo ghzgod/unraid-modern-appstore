@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name    "modern.appstore">
 <!ENTITY author  "ghzgod">
-<!ENTITY version "2026.12.04a">
+<!ENTITY version "2026.12.07">
 <!ENTITY plugin  "https://raw.githubusercontent.com/ghzgod/unraid-modern-appstore/main/modern.appstore.plg">
 <!ENTITY support "https://github.com/ghzgod/unraid-modern-appstore">
 ]>
@@ -14,6 +14,14 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&plugin;" launch="Settings/ModernAppStore" min="6.12" support="&support;">
 
 <CHANGES>
+##2026.12.07
+- The Apps page shows a loading box in the centre while the catalog loads,
+  instead of a blank page. It says which step it is on and closes the moment
+  the grid appears.
+- Apps published since your last visit now show up on the same visit. When
+  Community Applications downloads a newer catalog after the grid has
+  painted, the grid reloads once on its own.
+
 ##2026.12.04a
 - The Info drawer follows its own request instead of a 30 second timer. A
   slow server shows Still loading and the drawer still opens; a real error
@@ -1891,6 +1899,17 @@ $caTmp   = '/tmp/community.applications/tempFiles';
 // maintainer rather than one row per app; see repo_meta() for what it holds
 // and why it needs unserialize() instead of json_decode() despite its name.
 $repoList = "$caTmp/repositoryList.json";
+
+// ?stamp=1 answers only when CA's catalog file was last written. CA re-checks
+// its feed on every Apps visit and rewrites templates_new.json when the feed
+// moved, seconds after the grid has painted from the old copy; the grid polls
+// this (a few bytes) to notice that and reload once, instead of pulling the
+// whole 10 MB list again to find out.
+if (isset($_GET['stamp'])) {
+    clearstatcache();
+    echo json_encode(['feedAt' => (int)@filemtime("$caTmp/templates_new.json")]);
+    exit;
+}
 
 // the grid has no other channel to the plugin's config, so the chosen
 // opening sort rides along on this same response. sanitised loosely
@@ -5218,6 +5237,27 @@ echo json_encode(['error' => 'method not allowed']);
       if (feedReady || feedWaits >= FEED_MAX_WAITS) return;
       feedWaits++;
       setTimeout(function () { loadApps(function () { render(); waitForFeed(); }); }, FEED_POLL_MS);
+    }
+    // CA checks its feed on every Apps visit and, when the feed has moved,
+    // downloads it again and rewrites its catalog, usually seconds after this
+    // grid has painted from the copy already on disk. Without this the new
+    // apps only showed on the next visit. Watches the catalog file's time for
+    // two minutes after load and reloads the grid once when it changes; CA
+    // deletes the file while it downloads, so a 0 means "still downloading".
+    var FEED_WATCH_MS = 3000, FEED_WATCH_MAX = 40;
+    function watchFeedSync(n) {
+      n = n || 0;
+      if (n >= FEED_WATCH_MAX || !stamps.feed) return;
+      setTimeout(function () {
+        fetch(PREFIX + 'applist.php?stamp=1&_=' + Date.now())
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (j) {
+            var at = (j && j.feedAt) || 0;
+            if (at && at !== stamps.feed) loadApps(function () { render(); });
+            else watchFeedSync(n + 1);
+          })
+          .catch(function () { watchFeedSync(n + 1); });
+      }, FEED_WATCH_MS);
     }
     // The feed carries the same app under multiple templates (e.g. a repo and a
     // mirror), so the grid showed duplicates. Collapse by name+author, keeping
@@ -9671,6 +9711,18 @@ echo json_encode(['error' => 'method not allowed']);
       // chrome for good, so the same class lands on a timer whatever else does
       // or does not occur.
       setTimeout(markReady, 15000);
+      // The loading box the loader put up (inject.css hides it at markReady).
+      // Its second line names the step in flight; a slow first load is almost
+      // always applist.php rebuilding its cached catalog after a feed or star
+      // update, so that is what the late message says.
+      var bootSub = document.querySelector('#asga-boot .asga-boot-sub');
+      if (bootSub) {
+        bootSub.textContent = 'Reading the app catalog…';
+        setTimeout(function () {
+          if (!document.documentElement.classList.contains('asga-ready'))
+            bootSub.textContent = 'Still reading the app catalog. The first load after a catalog update takes longer.';
+        }, 5000);
+      }
       triggerNewScan();
       // Both answers before the first paint. The pin and installed sets used
       // to be fetched without waiting, so a card could be painted with Install
@@ -9697,6 +9749,7 @@ echo json_encode(['error' => 'method not allowed']);
           try { window.getCategories(); } catch (e) {}
         }
         waitForFeed();   // no-op unless CA's catalog is still being downloaded
+        watchFeedSync(); // no-op unless the catalog was already there to paint from
         var main = document.querySelector('.mainArea') || document.body;
         var pending = false;
         var mo = new MutationObserver(function () {
@@ -9772,6 +9825,30 @@ html.asga-pre .spinner.fixed { display: none !important; }
 html.asga-pre:not(.asga-ready) .searchAreaHolder,
 html.asga-pre:not(.asga-ready) .menuItems,
 html.asga-pre:not(.asga-ready) .caMenu { display: none !important; }
+
+/* Everything above hides CA's page until our first render, which left a blank
+   page for as long as the catalog took to arrive. The loader drops this box in
+   at the same moment it sets .asga-pre, so the wait is visible and says which
+   step it is on. It lives only while .asga-pre is set and .asga-ready is not,
+   so the grid's first paint, the loader's 5 s no-script failsafe and the 15 s
+   markReady failsafe all take it down with no script of their own. */
+#asga-boot { display: none; }
+html.asga-pre:not(.asga-ready) #asga-boot {
+  position: fixed; z-index: 1000; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  display: flex; flex-direction: column; align-items: center; gap: 6px;
+  min-width: 280px; max-width: min(420px, calc(100vw - 32px)); padding: 26px 32px 24px;
+  background: var(--background-color, #1c1b1b); color: var(--text-color, #f2f2f2);
+  border: 1px solid rgba(127, 127, 127, 0.25); border-radius: 8px;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28); text-align: center;
+}
+#asga-boot .asga-boot-spin { width: 34px; height: 34px; margin-bottom: 10px; border-radius: 50%;
+  border: 3px solid rgba(255, 140, 47, 0.25); border-top-color: #ff8c2f;
+  animation: asga-rotate 0.8s linear infinite; }
+#asga-boot .asga-boot-title { font-size: 1.5rem; font-weight: 700; }
+#asga-boot .asga-boot-sub { font-size: 1.2rem; line-height: 1.4; opacity: 0.7; }
+@media (prefers-reduced-motion: reduce) {
+  #asga-boot .asga-boot-spin { animation-duration: 2.4s; }
+}
 
 /* CA opens "Updating Content / Please Wait" on every fresh Apps load while it
    re-checks its feed. Our grid reads its own list and never waits on that
@@ -12700,6 +12777,11 @@ if (($gas['SERVICE'] ?? 'disabled') === 'enabled') {
        /* failsafe: if inject.js never runs (404, parse error, disabled JS) the
           class must not leave CA's own grid hidden behind nothing */
        . "setTimeout(function(){if(!window.__asgaAlive)document.documentElement.classList.remove('asga-pre');},5000);"
+       /* the loading box: CSS shows it only until .asga-ready lands, inject.js
+          rewrites its second line as each step finishes */
+       . "var b=document.createElement('div');b.id='asga-boot';b.setAttribute('role','status');b.setAttribute('aria-live','polite');"
+       . "b.innerHTML='<span class=\"asga-boot-spin\" aria-hidden=\"true\"></span><span class=\"asga-boot-title\">Loading the App Store</span><span class=\"asga-boot-sub\">Starting up…</span>';"
+       . "(document.body||document.documentElement).appendChild(b);"
        . "}}catch(e){}</script>\n";
     echo "<script src='/plugins/modern.appstore/inject.js?v=$gas_jsv'></script>\n";
 }
