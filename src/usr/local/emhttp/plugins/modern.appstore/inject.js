@@ -775,6 +775,10 @@
     // on for defaultSort) refires from waitForFeed(), a completed page scan and
     // pollProgress(), and running this again on any of those would yank the
     // sort out from under someone already mid-browse. ----
+    // Read once, before initSort() and saveSort() overwrite it: the top-up
+    // window in scanVisible() depends on how long the user was away.
+    var lastVisitMs = 0;
+    try { lastVisitMs = parseInt(localStorage.getItem('asga_visit_ts') || '0', 10) || 0; } catch (e) {}
     function initSort() {
       if (sortInited) return;
       sortInited = true;
@@ -3639,11 +3643,24 @@
 
     // Stars are fetched for the apps on screen rather than the whole 3600-app
     // catalog: paging or filtering tops up whatever the new page is missing.
-    // Anything tried within the last week is left alone (the server enforces
-    // that too), and each path is only auto-requested once per page load.
+    // Anything tried inside the staleness window (see staleWindowSec) is left
+    // alone (the server enforces that too), and each path is only
+    // auto-requested once per page load.
     function queueScan() {
       clearTimeout(scanTimer);
       scanTimer = setTimeout(function () { scanVisible(false); }, 400);
+    }
+    // Window = time away, kept between the schedule's own interval and 3 days.
+    // A regular visitor with a working schedule never has an on-screen app
+    // older than both, so nothing is fetched; someone back after a long gap
+    // gets fresh counts for what they look at. 'off' counts as 6 hours.
+    function staleWindowSec() {
+      var DAY = 86400, CEIL = 3 * DAY;
+      var every = String((window.__modernAppStore || {}).scanEvery || '1');
+      var iv = { '6h': 6 * 3600, '12h': 12 * 3600, '1': DAY, '2': 2 * DAY, '3': 3 * DAY, '7': 7 * DAY, 'off': 6 * 3600 }[every] || DAY;
+      var floor = Math.min(iv, CEIL);
+      var away = lastVisitMs > 0 ? (Date.now() - lastVisitMs) / 1000 : CEIL;
+      return Math.max(floor, Math.min(away, CEIL));
     }
     function scanVisible(force) {
       if (!isOn()) return;
@@ -3653,10 +3670,11 @@
       scanPending = false;
       var now = Math.floor(Date.now() / 1000);
       var want = [];
+      var staleSec = staleWindowSec();
       for (var i = 0; i < pageItemsNow.length; i++) {
         var a = pageItemsNow[i];
         if (!a || !a.p) continue;
-        var due = force || a.s == null || !a.sa || (now - a.sa) > 7 * 86400;
+        var due = force || a.s == null || !a.sa || (now - a.sa) > staleSec;
         if (!due) continue;
         if (!force && scanAsked[a.p]) continue;
         want.push(a.p);
@@ -3673,7 +3691,7 @@
       bgFetch(PREFIX + 'scanpage.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.csrf_token || '' },
-        body: JSON.stringify({ paths: want, force: !!force })
+        body: JSON.stringify({ paths: want, force: !!force, staleHours: Math.ceil(staleSec / 3600) })
       })
         .then(function (j) {
           scanInFlight = false;
@@ -3686,7 +3704,7 @@
           want.forEach(function (p) {
             var a = byPath[p];
             if (!a) return;
-            a.sa = now;                                    // tried; don't ask again this week
+            a.sa = now;                                    // tried; don't ask again inside the window
             if (!Object.prototype.hasOwnProperty.call(stars, p)) return;
             if (stars[p] !== a.s) changed++;
             a.s = stars[p];
@@ -4516,8 +4534,10 @@
       els.token = tokInput; els.clearWrap = clearWrap;
 
       els.scanDays = addSettingsSelect(body, 'asga-set-scandays', 'Refresh GitHub Trending Data', [
+        { v: '6h', label: 'Every 6 hours' }, { v: '12h', label: 'Every 12 hours' },
         { v: '1', label: 'Every day' }, { v: '2', label: 'Every 2 days' },
-        { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' }
+        { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' },
+        { v: 'off', label: 'Off (new apps still fetched hourly)' }
       ]);
       themeSettingsSelect(els.scanDays);
 
@@ -5010,7 +5030,7 @@
 
     // ---- refresh + progress (thin top bar) ----
     // The icon offers the cheap option first: rescan what is on screen. A full
-    // catalog scan is still there, with its own 3-day cooldown.
+    // catalog scan is still there, with its own one-hour cooldown.
     // The icon doubles as the page-rescan's progress wheel: it spins from the
     // click until the request lands, since nothing else on screen moves.
     function setRefreshSpin(on) {
@@ -5063,13 +5083,13 @@
       }, 0);
     }
     function refreshAll() {
-      if (!window.confirm('Fetch the latest GitHub star data for every app now? Allowed once every 3 days.')) return;
+      if (!window.confirm('Fetch the latest GitHub star data for every app now? Allowed once an hour.')) return;
       fetch(PREFIX + 'refresh.php?_=' + Date.now()).then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
         .then(function (res) {
           if (res && res.cooldown) {
-            var d = Math.max(1, Math.ceil((res.next_allowed - Math.floor(Date.now() / 1000)) / 86400));
-            alert('Already refreshed recently. Next refresh allowed in ~' + d + ' day(s).');
+            var m = Math.max(1, Math.ceil((res.next_allowed - Math.floor(Date.now() / 1000)) / 60));
+            alert('Already refreshed recently. Next refresh allowed in about ' + m + ' minute(s).');
             return;
           }
           startPolling();

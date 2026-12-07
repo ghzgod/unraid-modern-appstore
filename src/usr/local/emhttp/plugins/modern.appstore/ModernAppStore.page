@@ -90,17 +90,22 @@ _(GitHub Personal Access Token)_:
 
 _(Refresh GitHub Trending Data)_:
 : <select name="SCAN_DAYS" size="1">
+    <?= mk_option($scandays, "6h", "Every 6 hours") ?>
+    <?= mk_option($scandays, "12h", "Every 12 hours") ?>
     <?= mk_option($scandays, "1", "Every day") ?>
     <?= mk_option($scandays, "2", "Every 2 days") ?>
     <?= mk_option($scandays, "3", "Every 3 days") ?>
     <?= mk_option($scandays, "7", "Every week") ?>
+    <?= mk_option($scandays, "off", "Off (new apps still fetched hourly)") ?>
   </select>
 
-> How often every app's GitHub star count is fetched. The scan runs at 4am and takes one API request per repository, roughly 2,000 of the 5,000 an hour a token allows, so a daily scan is comfortable.
+> How often every app's GitHub star count is fetched. A daily scan runs at 4am; the 6 and 12 hour schedules run through the day. Repos that have not changed since the last scan answer "not modified", which GitHub does not count against the 5,000 an hour token limit, so frequent scans are cheap on the API.
+>
+> Each run rewrites the star database in the data folder, so if that folder is on the USB flash, a 6 or 12 hour schedule means more flash writes.
 >
 > This also sets the finest trending window that can hold data, because every trending order is the difference between two scans. On a three-day schedule **Most Stars Gained (past 24 hours)** compares a star count against itself and shows nothing at all; on a weekly one the daily and monthly windows both go flat. Leave this at **Every day** unless you have a reason not to.
 >
-> Newly published apps are picked up every hour regardless of this setting.
+> **Off** keeps the hourly check for newly published apps and the top-up of the apps on screen, and skips the full scan. Newly published apps are picked up every hour on every setting.
 
 _(Default sort order)_:
 : <select name="DEFAULT_SORT" size="1">

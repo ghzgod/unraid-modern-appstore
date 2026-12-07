@@ -6,9 +6,9 @@
  * just those, so browsing fills the catalog in where it is actually being read
  * instead of scanning all ~3600 apps up front. Only apps that have never been
  * tried, or whose last attempt is older than the staleness window, are fetched
- * (fetch_stars.php --only-paths --stale-days does that filtering).
+ * (fetch_stars.php --only-paths --stale-hours does that filtering).
  *
- * Input : POST JSON { "paths": [...], "force": 0|1 }
+ * Input : POST JSON { "paths": [...], "force": 0|1, "staleHours": 1..168 }
  * Output: { "scanned": <n requested>, "stars": { "<path>": <stars|null> } }
  *
  * force=1 comes from the Refresh menu's "this page" option and ignores the
@@ -20,7 +20,6 @@
 header('Content-Type: application/json');
 
 const MAX_PATHS  = 200;          // a grid page is 96; leave headroom, refuse floods
-const STALE_DAYS = 7;            // re-check an app at most once a week
 const RUN_CAP    = 240;          // seconds a page scan may take before we answer anyway
 
 $base    = '/usr/local/emhttp/plugins/modern.appstore';
@@ -33,6 +32,10 @@ $raw = file_get_contents('php://input');
 $req = json_decode($raw ?: '[]', true);
 $paths = is_array($req['paths'] ?? null) ? $req['paths'] : [];
 $force = !empty($req['force']);
+// the client sizes the window from time away and the schedule; 168 (a week) is
+// what an older client, which sends nothing, always got
+$staleHours = isset($req['staleHours']) ? (int)$req['staleHours'] : 168;
+$staleHours = max(1, min(168, $staleHours));
 
 // keep only real catalog paths, so nothing invented by the caller is written out
 $valid = [];
@@ -53,7 +56,7 @@ $listFile = tempnam(sys_get_temp_dir(), 'asga_paths_');
 
 $cmd = 'php ' . escapeshellarg($fetcher)
      . ' --only-paths ' . escapeshellarg($listFile)
-     . ' --stale-days ' . ($force ? '0' : (string)STALE_DAYS);
+     . ' --stale-hours ' . ($force ? '0' : (string)$staleHours);
 @exec('timeout ' . RUN_CAP . ' ' . $cmd . ' >/dev/null 2>&1');
 @unlink($listFile);
 

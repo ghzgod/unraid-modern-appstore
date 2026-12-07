@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name    "modern.appstore">
 <!ENTITY author  "ghzgod">
-<!ENTITY version "2026.12.07">
+<!ENTITY version "2026.12.07a">
 <!ENTITY plugin  "https://raw.githubusercontent.com/ghzgod/unraid-modern-appstore/main/modern.appstore.plg">
 <!ENTITY support "https://github.com/ghzgod/unraid-modern-appstore">
 ]>
@@ -14,6 +14,14 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&plugin;" launch="Settings/ModernAppStore" min="6.12" support="&support;">
 
 <CHANGES>
+##2026.12.07a
+- The star refresh schedule now has Every 6 hours, Every 12 hours and Off
+  options. Off still checks hourly for newly published apps.
+- Refresh everything is now allowed once an hour instead of once every 3
+  days.
+- Star counts for the apps on screen refresh after time away, scaled to how
+  long you were gone and to your schedule.
+
 ##2026.12.07
 - The Apps page shows a loading box in the centre while the catalog loads,
   instead of a blank page. It says which step it is on and closes the moment
@@ -958,6 +966,7 @@ $defaults = [
     'new-only'    => '0',  // 1 = only fetch repos not yet in the DB (newly-published apps)
     'only-paths'  => '',   // file of CA template paths, one per line: scan only these apps
     'stale-days'  => '0',  // with --only-paths: skip repos already tried within N days
+    'stale-hours' => '0',  // same in hours; wins over stale-days when both are given
     'trends-only' => '0',  // 1 = no network: recompute trend deltas from stored star history and rewrite JSON
 ];
 
@@ -1423,12 +1432,14 @@ if ($wantedRepos !== null) {
     $queue = array_values(array_filter($queue, function ($k) use ($wantedRepos) { return isset($wantedRepos[$k]); }));
 }
 
-// --stale-days: drop repos already tried inside the window, whatever the result.
-// Keying on fetched_at rather than stars means a 404 is not retried on every
-// page view, while a repo with no stars yet (never tried) always qualifies.
-$staleDays = (int)$opt['stale-days'];
-if ($staleDays > 0) {
-    $cut = time() - $staleDays * 86400;
+// --stale-hours / --stale-days: drop repos already tried inside the window,
+// whatever the result. Keying on fetched_at rather than stars means a 404 is
+// not retried on every page view, while a repo with no stars yet (never tried)
+// always qualifies. Hours win when both are given; 0 means no filter.
+$staleHours = (int)$opt['stale-hours'];
+$staleSecs  = $staleHours > 0 ? $staleHours * 3600 : (int)$opt['stale-days'] * 86400;
+if ($staleSecs > 0) {
+    $cut = time() - $staleSecs;
     $recent = [];
     $rr = $db->query('SELECT repo FROM repos WHERE fetched_at > ' . (int)$cut);
     while ($row = $rr->fetchArray(SQLITE3_ASSOC)) $recent[$row['repo']] = 1;
@@ -1667,14 +1678,14 @@ exit(0);
  * Unraid Modern App Store: manual refresh trigger.
  *
  * Launches the fetcher in the background (with --manual so its time is
- * recorded) and returns JSON. Enforces a 3-day cooldown between MANUAL
- * refreshes (the 6-hourly cron is unaffected). Writes an immediate
+ * recorded) and returns JSON. Enforces a one-hour cooldown between MANUAL
+ * refreshes (the scheduled scan is unaffected). Writes an immediate
  * progress.json so the bar appears at once. The fetcher's flock makes a
  * duplicate launch a harmless no-op.
  */
 header('Content-Type: application/json');
 
-const COOLDOWN = 3 * 86400;
+const COOLDOWN = 3600;
 $base = '/usr/local/emhttp/plugins/modern.appstore';
 $php  = $base . '/fetch_stars.php';
 $cfg  = @parse_ini_file('/boot/config/plugins/modern.appstore/modern.appstore.cfg') ?: [];
@@ -1771,9 +1782,9 @@ echo json_encode(['started' => true]);
  * just those, so browsing fills the catalog in where it is actually being read
  * instead of scanning all ~3600 apps up front. Only apps that have never been
  * tried, or whose last attempt is older than the staleness window, are fetched
- * (fetch_stars.php --only-paths --stale-days does that filtering).
+ * (fetch_stars.php --only-paths --stale-hours does that filtering).
  *
- * Input : POST JSON { "paths": [...], "force": 0|1 }
+ * Input : POST JSON { "paths": [...], "force": 0|1, "staleHours": 1..168 }
  * Output: { "scanned": <n requested>, "stars": { "<path>": <stars|null> } }
  *
  * force=1 comes from the Refresh menu's "this page" option and ignores the
@@ -1785,7 +1796,6 @@ echo json_encode(['started' => true]);
 header('Content-Type: application/json');
 
 const MAX_PATHS  = 200;          // a grid page is 96; leave headroom, refuse floods
-const STALE_DAYS = 7;            // re-check an app at most once a week
 const RUN_CAP    = 240;          // seconds a page scan may take before we answer anyway
 
 $base    = '/usr/local/emhttp/plugins/modern.appstore';
@@ -1798,6 +1808,10 @@ $raw = file_get_contents('php://input');
 $req = json_decode($raw ?: '[]', true);
 $paths = is_array($req['paths'] ?? null) ? $req['paths'] : [];
 $force = !empty($req['force']);
+// the client sizes the window from time away and the schedule; 168 (a week) is
+// what an older client, which sends nothing, always got
+$staleHours = isset($req['staleHours']) ? (int)$req['staleHours'] : 168;
+$staleHours = max(1, min(168, $staleHours));
 
 // keep only real catalog paths, so nothing invented by the caller is written out
 $valid = [];
@@ -1818,7 +1832,7 @@ $listFile = tempnam(sys_get_temp_dir(), 'asga_paths_');
 
 $cmd = 'php ' . escapeshellarg($fetcher)
      . ' --only-paths ' . escapeshellarg($listFile)
-     . ' --stale-days ' . ($force ? '0' : (string)STALE_DAYS);
+     . ' --stale-hours ' . ($force ? '0' : (string)$staleHours);
 @exec('timeout ' . RUN_CAP . ' ' . $cmd . ' >/dev/null 2>&1');
 @unlink($listFile);
 
@@ -4279,10 +4293,12 @@ echo json_encode([
 if (!function_exists('gas_scan_days')) {
 
 // Only the intervals the cron line below can express, so a hand-edited config
-// cannot write a schedule that never fires.
+// cannot write a schedule that never fires. A string, because '6h', '12h' and
+// 'off' sit alongside the day counts; the key keeps its old name so an existing
+// config still reads.
 function gas_scan_days($v) {
-    $v = (int)$v;
-    return in_array($v, [1, 2, 3, 7], true) ? $v : 1;
+    $v = is_string($v) ? trim($v) : (string)(int)$v;
+    return in_array($v, ['6h', '12h', '1', '2', '3', '7', 'off'], true) ? $v : '1';
 }
 
 // The grid's own SORT_OPTS list, mirrored here so a hand-edited config cannot
@@ -4320,17 +4336,23 @@ function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanD
     @mkdir($datadir, 0755, true);
 }
 
-function gas_write_cron($path, $scanDays = 1) {
+function gas_write_cron($path, $scanDays = '1') {
     $php = "php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php";
     $scanDays = gas_scan_days($scanDays);
     // A full scan on the chosen interval, plus an hourly check that pulls only
     // NEWLY published app-store repos (it bypasses the manual-refresh cooldown).
-    // The trending orders are differences between two full scans, so the
-    // interval is also the finest trending window that can hold any data: on a
-    // three-day schedule the "today" window compares a star count against
-    // itself and every app reads as zero.
-    $day = ($scanDays === 1) ? "*" : "*/$scanDays";
-    $lines = "0 4 $day * * $php >/dev/null 2>&1\n23 * * * * $php --new-only 1 >/dev/null 2>&1\n";
+    // 'off' drops the full-scan line but keeps the hourly one, so new apps
+    // still get a count. The trending orders are differences between two full
+    // scans, so the interval is also the finest trending window that can hold
+    // any data: on a three-day schedule the "today" window compares a star
+    // count against itself and every app reads as zero.
+    if ($scanDays === '6h')       $full = "0 */6 * * *";
+    elseif ($scanDays === '12h')  $full = "0 4,16 * * *";
+    elseif ($scanDays === 'off')  $full = null;
+    elseif ($scanDays === '1')    $full = "0 4 * * *";
+    else                          $full = "0 4 */$scanDays * *";
+    $lines = ($full === null ? "" : "$full $php >/dev/null 2>&1\n")
+           . "23 * * * * $php --new-only 1 >/dev/null 2>&1\n";
     file_put_contents($path, $lines);
     @exec("/usr/local/sbin/update_cron 2>/dev/null");
 }
@@ -4379,7 +4401,7 @@ function gas_read_cfg($path) {
         'service'       => $cfg['SERVICE'] ?? 'enabled',
         'notifications' => (($cfg['NOTIFICATIONS'] ?? 'enabled') === 'disabled') ? 'disabled' : 'enabled',
         'datadir'       => $cfg['DATA_DIR'] ?? '/boot/config/plugins/modern.appstore',
-        'scandays'      => (string)gas_scan_days($cfg['SCAN_DAYS'] ?? 1),
+        'scandays'      => gas_scan_days($cfg['SCAN_DAYS'] ?? '1'),
         'defaultsort'   => gas_default_sort($cfg['DEFAULT_SORT'] ?? 'new'),
         'cardsperrow'   => (string)$cardsPerRow,
         'hideincompatible' => (($cfg['HIDE_INCOMPATIBLE'] ?? 'no') === 'yes') ? 'yes' : 'no',
@@ -5280,6 +5302,10 @@ echo json_encode(['error' => 'method not allowed']);
     // on for defaultSort) refires from waitForFeed(), a completed page scan and
     // pollProgress(), and running this again on any of those would yank the
     // sort out from under someone already mid-browse. ----
+    // Read once, before initSort() and saveSort() overwrite it: the top-up
+    // window in scanVisible() depends on how long the user was away.
+    var lastVisitMs = 0;
+    try { lastVisitMs = parseInt(localStorage.getItem('asga_visit_ts') || '0', 10) || 0; } catch (e) {}
     function initSort() {
       if (sortInited) return;
       sortInited = true;
@@ -8144,11 +8170,24 @@ echo json_encode(['error' => 'method not allowed']);
 
     // Stars are fetched for the apps on screen rather than the whole 3600-app
     // catalog: paging or filtering tops up whatever the new page is missing.
-    // Anything tried within the last week is left alone (the server enforces
-    // that too), and each path is only auto-requested once per page load.
+    // Anything tried inside the staleness window (see staleWindowSec) is left
+    // alone (the server enforces that too), and each path is only
+    // auto-requested once per page load.
     function queueScan() {
       clearTimeout(scanTimer);
       scanTimer = setTimeout(function () { scanVisible(false); }, 400);
+    }
+    // Window = time away, kept between the schedule's own interval and 3 days.
+    // A regular visitor with a working schedule never has an on-screen app
+    // older than both, so nothing is fetched; someone back after a long gap
+    // gets fresh counts for what they look at. 'off' counts as 6 hours.
+    function staleWindowSec() {
+      var DAY = 86400, CEIL = 3 * DAY;
+      var every = String((window.__modernAppStore || {}).scanEvery || '1');
+      var iv = { '6h': 6 * 3600, '12h': 12 * 3600, '1': DAY, '2': 2 * DAY, '3': 3 * DAY, '7': 7 * DAY, 'off': 6 * 3600 }[every] || DAY;
+      var floor = Math.min(iv, CEIL);
+      var away = lastVisitMs > 0 ? (Date.now() - lastVisitMs) / 1000 : CEIL;
+      return Math.max(floor, Math.min(away, CEIL));
     }
     function scanVisible(force) {
       if (!isOn()) return;
@@ -8158,10 +8197,11 @@ echo json_encode(['error' => 'method not allowed']);
       scanPending = false;
       var now = Math.floor(Date.now() / 1000);
       var want = [];
+      var staleSec = staleWindowSec();
       for (var i = 0; i < pageItemsNow.length; i++) {
         var a = pageItemsNow[i];
         if (!a || !a.p) continue;
-        var due = force || a.s == null || !a.sa || (now - a.sa) > 7 * 86400;
+        var due = force || a.s == null || !a.sa || (now - a.sa) > staleSec;
         if (!due) continue;
         if (!force && scanAsked[a.p]) continue;
         want.push(a.p);
@@ -8178,7 +8218,7 @@ echo json_encode(['error' => 'method not allowed']);
       bgFetch(PREFIX + 'scanpage.php', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.csrf_token || '' },
-        body: JSON.stringify({ paths: want, force: !!force })
+        body: JSON.stringify({ paths: want, force: !!force, staleHours: Math.ceil(staleSec / 3600) })
       })
         .then(function (j) {
           scanInFlight = false;
@@ -8191,7 +8231,7 @@ echo json_encode(['error' => 'method not allowed']);
           want.forEach(function (p) {
             var a = byPath[p];
             if (!a) return;
-            a.sa = now;                                    // tried; don't ask again this week
+            a.sa = now;                                    // tried; don't ask again inside the window
             if (!Object.prototype.hasOwnProperty.call(stars, p)) return;
             if (stars[p] !== a.s) changed++;
             a.s = stars[p];
@@ -9021,8 +9061,10 @@ echo json_encode(['error' => 'method not allowed']);
       els.token = tokInput; els.clearWrap = clearWrap;
 
       els.scanDays = addSettingsSelect(body, 'asga-set-scandays', 'Refresh GitHub Trending Data', [
+        { v: '6h', label: 'Every 6 hours' }, { v: '12h', label: 'Every 12 hours' },
         { v: '1', label: 'Every day' }, { v: '2', label: 'Every 2 days' },
-        { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' }
+        { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' },
+        { v: 'off', label: 'Off (new apps still fetched hourly)' }
       ]);
       themeSettingsSelect(els.scanDays);
 
@@ -9515,7 +9557,7 @@ echo json_encode(['error' => 'method not allowed']);
 
     // ---- refresh + progress (thin top bar) ----
     // The icon offers the cheap option first: rescan what is on screen. A full
-    // catalog scan is still there, with its own 3-day cooldown.
+    // catalog scan is still there, with its own one-hour cooldown.
     // The icon doubles as the page-rescan's progress wheel: it spins from the
     // click until the request lands, since nothing else on screen moves.
     function setRefreshSpin(on) {
@@ -9568,13 +9610,13 @@ echo json_encode(['error' => 'method not allowed']);
       }, 0);
     }
     function refreshAll() {
-      if (!window.confirm('Fetch the latest GitHub star data for every app now? Allowed once every 3 days.')) return;
+      if (!window.confirm('Fetch the latest GitHub star data for every app now? Allowed once an hour.')) return;
       fetch(PREFIX + 'refresh.php?_=' + Date.now()).then(function (r) { return r.ok ? r.json() : null; })
         .catch(function () { return null; })
         .then(function (res) {
           if (res && res.cooldown) {
-            var d = Math.max(1, Math.ceil((res.next_allowed - Math.floor(Date.now() / 1000)) / 86400));
-            alert('Already refreshed recently. Next refresh allowed in ~' + d + ' day(s).');
+            var m = Math.max(1, Math.ceil((res.next_allowed - Math.floor(Date.now() / 1000)) / 60));
+            alert('Already refreshed recently. Next refresh allowed in about ' + m + ' minute(s).');
             return;
           }
           startPolling();
@@ -12638,17 +12680,22 @@ _(GitHub Personal Access Token)_:
 
 _(Refresh GitHub Trending Data)_:
 : <select name="SCAN_DAYS" size="1">
+    <?= mk_option($scandays, "6h", "Every 6 hours") ?>
+    <?= mk_option($scandays, "12h", "Every 12 hours") ?>
     <?= mk_option($scandays, "1", "Every day") ?>
     <?= mk_option($scandays, "2", "Every 2 days") ?>
     <?= mk_option($scandays, "3", "Every 3 days") ?>
     <?= mk_option($scandays, "7", "Every week") ?>
+    <?= mk_option($scandays, "off", "Off (new apps still fetched hourly)") ?>
   </select>
 
-> How often every app's GitHub star count is fetched. The scan runs at 4am and takes one API request per repository, roughly 2,000 of the 5,000 an hour a token allows, so a daily scan is comfortable.
+> How often every app's GitHub star count is fetched. A daily scan runs at 4am; the 6 and 12 hour schedules run through the day. Repos that have not changed since the last scan answer "not modified", which GitHub does not count against the 5,000 an hour token limit, so frequent scans are cheap on the API.
+>
+> Each run rewrites the star database in the data folder, so if that folder is on the USB flash, a 6 or 12 hour schedule means more flash writes.
 >
 > This also sets the finest trending window that can hold data, because every trending order is the difference between two scans. On a three-day schedule **Most Stars Gained (past 24 hours)** compares a star count against itself and shows nothing at all; on a weekly one the daily and monthly windows both go flat. Leave this at **Every day** unless you have a reason not to.
 >
-> Newly published apps are picked up every hour regardless of this setting.
+> **Off** keeps the hourly check for newly published apps and the top-up of the apps on screen, and skips the full scan. Newly published apps are picked up every hour on every setting.
 
 _(Default sort order)_:
 : <select name="DEFAULT_SORT" size="1">
@@ -12767,7 +12814,9 @@ if (($gas['SERVICE'] ?? 'disabled') === 'enabled') {
     $gas_jsv  = @filemtime("$gas_base/inject.js")  ?: time();
     $gas_cssv = @filemtime("$gas_base/inject.css") ?: time();
     $gas_has  = !empty(trim($gas['TOKEN'] ?? '')) ? 'true' : 'false';
-    echo "<script>window.__modernAppStore={hasToken:$gas_has,settingsUrl:'/Settings/ModernAppStore'};</script>\n";
+    // sanitised against the allowed list, never the raw cfg text
+    $gas_every = in_array(trim($gas['SCAN_DAYS'] ?? '1'), ['6h', '12h', '1', '2', '3', '7', 'off'], true) ? trim($gas['SCAN_DAYS'] ?? '1') : '1';
+    echo "<script>window.__modernAppStore={hasToken:$gas_has,settingsUrl:'/Settings/ModernAppStore',scanEvery:'$gas_every'};</script>\n";
     echo "<link rel='stylesheet' type='text/css' href='/plugins/modern.appstore/inject.css?v=$gas_cssv'>\n";
     /* Class <html> inline, before CA's markup is parsed, so its stock grid,
        sort row and Results-Per-Page button never paint and then disappear.
@@ -12864,13 +12913,17 @@ CRON=/boot/config/plugins/modern.appstore/modern.appstore.cron
 # Full scan on the configured interval, plus an hourly check that only pulls
 # NEWLY published repos. The interval is read back from the config so an
 # install never overwrites the schedule the user chose on the settings page.
-SCAN_DAYS=$(sed -n 's/^SCAN_DAYS="\([0-9]*\)".*/\1/p' "$CFG" 2>/dev/null)
+SCAN_DAYS=$(sed -n 's/^SCAN_DAYS="\([0-9a-z]*\)".*/\1/p' "$CFG" 2>/dev/null)
+# 'off' writes no full-scan line at all; the hourly new-apps line below stays.
 case "$SCAN_DAYS" in
-  2|3|7) SCAN_DAY_FIELD="*/$SCAN_DAYS" ;;
-  *)     SCAN_DAY_FIELD="*" ;;
+  6h)    SCAN_FULL="0 */6 * * *" ;;
+  12h)   SCAN_FULL="0 4,16 * * *" ;;
+  2|3|7) SCAN_FULL="0 4 */$SCAN_DAYS * *" ;;
+  off)   SCAN_FULL="" ;;
+  *)     SCAN_FULL="0 4 * * *" ;;
 esac
 {
-  echo "0 4 $SCAN_DAY_FIELD * * php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php >/dev/null 2>&1"
+  if [ -n "$SCAN_FULL" ]; then echo "$SCAN_FULL php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php >/dev/null 2>&1"; fi
   echo '23 * * * * php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php --new-only 1 >/dev/null 2>&1'
 } > "$CRON"
 /usr/local/sbin/update_cron 2>/dev/null

@@ -50,6 +50,7 @@ $defaults = [
     'new-only'    => '0',  // 1 = only fetch repos not yet in the DB (newly-published apps)
     'only-paths'  => '',   // file of CA template paths, one per line: scan only these apps
     'stale-days'  => '0',  // with --only-paths: skip repos already tried within N days
+    'stale-hours' => '0',  // same in hours; wins over stale-days when both are given
     'trends-only' => '0',  // 1 = no network: recompute trend deltas from stored star history and rewrite JSON
 ];
 
@@ -515,12 +516,14 @@ if ($wantedRepos !== null) {
     $queue = array_values(array_filter($queue, function ($k) use ($wantedRepos) { return isset($wantedRepos[$k]); }));
 }
 
-// --stale-days: drop repos already tried inside the window, whatever the result.
-// Keying on fetched_at rather than stars means a 404 is not retried on every
-// page view, while a repo with no stars yet (never tried) always qualifies.
-$staleDays = (int)$opt['stale-days'];
-if ($staleDays > 0) {
-    $cut = time() - $staleDays * 86400;
+// --stale-hours / --stale-days: drop repos already tried inside the window,
+// whatever the result. Keying on fetched_at rather than stars means a 404 is
+// not retried on every page view, while a repo with no stars yet (never tried)
+// always qualifies. Hours win when both are given; 0 means no filter.
+$staleHours = (int)$opt['stale-hours'];
+$staleSecs  = $staleHours > 0 ? $staleHours * 3600 : (int)$opt['stale-days'] * 86400;
+if ($staleSecs > 0) {
+    $cut = time() - $staleSecs;
     $recent = [];
     $rr = $db->query('SELECT repo FROM repos WHERE fetched_at > ' . (int)$cut);
     while ($row = $rr->fetchArray(SQLITE3_ASSOC)) $recent[$row['repo']] = 1;
