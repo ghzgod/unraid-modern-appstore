@@ -108,6 +108,14 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- The Apps page shows a loading box in the centre while the catalog loads,
+  instead of a blank page. It says which step it is on and closes the moment
+  the grid appears.
+- Apps published since your last visit now show up on the same visit. When
+  Community Applications downloads a newer catalog after the grid has
+  painted, the grid reloads once on its own.
+
+##2026.12.04a
 - The Info drawer follows its own request instead of a 30 second timer. A
   slow server shows Still loading and the drawer still opens; a real error
   shows at once with the reason (connection lost, server error, expired

@@ -61,6 +61,17 @@ $caTmp   = '/tmp/community.applications/tempFiles';
 // and why it needs unserialize() instead of json_decode() despite its name.
 $repoList = "$caTmp/repositoryList.json";
 
+// ?stamp=1 answers only when CA's catalog file was last written. CA re-checks
+// its feed on every Apps visit and rewrites templates_new.json when the feed
+// moved, seconds after the grid has painted from the old copy; the grid polls
+// this (a few bytes) to notice that and reload once, instead of pulling the
+// whole 10 MB list again to find out.
+if (isset($_GET['stamp'])) {
+    clearstatcache();
+    echo json_encode(['feedAt' => (int)@filemtime("$caTmp/templates_new.json")]);
+    exit;
+}
+
 // the grid has no other channel to the plugin's config, so the chosen
 // opening sort rides along on this same response. sanitised loosely
 // (charset and length only) rather than validated against the full sort

@@ -26,6 +26,11 @@ if (($gas['SERVICE'] ?? 'disabled') === 'enabled') {
        /* failsafe: if inject.js never runs (404, parse error, disabled JS) the
           class must not leave CA's own grid hidden behind nothing */
        . "setTimeout(function(){if(!window.__asgaAlive)document.documentElement.classList.remove('asga-pre');},5000);"
+       /* the loading box: CSS shows it only until .asga-ready lands, inject.js
+          rewrites its second line as each step finishes */
+       . "var b=document.createElement('div');b.id='asga-boot';b.setAttribute('role','status');b.setAttribute('aria-live','polite');"
+       . "b.innerHTML='<span class=\"asga-boot-spin\" aria-hidden=\"true\"></span><span class=\"asga-boot-title\">Loading the App Store</span><span class=\"asga-boot-sub\">Starting up…</span>';"
+       . "(document.body||document.documentElement).appendChild(b);"
        . "}}catch(e){}</script>\n";
     echo "<script src='/plugins/modern.appstore/inject.js?v=$gas_jsv'></script>\n";
 }
