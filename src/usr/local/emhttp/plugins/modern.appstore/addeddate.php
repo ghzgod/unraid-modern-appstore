@@ -43,7 +43,9 @@
  */
 header('Content-Type: application/json');
 
-$dataDir   = '/boot/config/plugins/modern.appstore';
+require_once __DIR__ . '/config.php';
+$cfgFile   = GAS_FLASH_DIR . '/modern.appstore.cfg';
+$dataDir   = gas_data_dir(@parse_ini_file($cfgFile) ?: []);
 $cacheFile = $dataDir . '/addeddate.json';
 // CA's own template list, the same file applist.php reads. The addon's own
 // apps.json carries no application type and no plugin URL: those two come from
@@ -132,7 +134,7 @@ if ($gitTodo) {
     $repoUrl = [];
     $rl = @unserialize((string)@file_get_contents("$caTmp/repositoryList.json"));
     foreach ((array)$rl as $name => $r) if (is_array($r)) $repoUrl[(string)$name] = (string)($r['url'] ?? '');
-    $cfg   = @parse_ini_file("$dataDir/modern.appstore.cfg");
+    $cfg   = @parse_ini_file($cfgFile);
     $token = trim((string)($cfg['TOKEN'] ?? ''));
     foreach (publishedDates($gitTodo, $stamps, $repoUrl, $token) as $p => $val) {
         // null is a rate limit or an outage: answered as unknown for now, but
@@ -141,7 +143,7 @@ if ($gitTodo) {
         if ($val !== null) { $cache[$p] = $val; $dirty = true; }
     }
 }
-if ($dirty && (is_dir($dataDir) || @mkdir($dataDir, 0755, true))) {
+if ($dirty && gas_data_ready($dataDir)) {
     $tmp = $cacheFile . '.tmp';
     if (@file_put_contents($tmp, json_encode($cache)) !== false) @rename($tmp, $cacheFile);
 }

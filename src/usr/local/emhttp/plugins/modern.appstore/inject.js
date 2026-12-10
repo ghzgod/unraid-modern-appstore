@@ -34,7 +34,7 @@
     var defaultSort = 'new';
     // the configured cards per row, from applist.php, overwritten again the
     // moment a settings save answers with a new one
-    var cardsPerRow = 3;
+    var cardsPerRow = 5, savedCols = 5;
     var hideIncompatible = false;
     // maintainer name (lowercased) -> { apps, stars }, built from APPS on
     // first use and dropped whenever APPS or a star count changes
@@ -443,7 +443,7 @@
     // Every answer is held in localStorage, so a second visit asks for nothing.
     // Each answer now also carries a representative colour of the icon, which
     // paintTone hands to the tile's strip.
-    var TONE_KEY = 'asga_icontone_v7';
+    var TONE_KEY = 'asga_icontone_v10';
     var TONE_DARK = 78;   // 0-255 mean luminance; below this needs a plate
     var toneMap = {};
     try { toneMap = JSON.parse(localStorage.getItem(TONE_KEY) || '{}') || {}; } catch (e) { toneMap = {}; }
@@ -457,6 +457,8 @@
     var toneTimer = null;
     function paintTone(img, val) {
       if (val == null || val === -1) return;
+      // a themed card's icon is fitted and coloured by its own code
+      if (img.dataset && img.dataset.ctIcon === '1') { ctPaintTone(img, val); return; }
       var lum = Array.isArray(val) ? val[0] : val;
       var col = Array.isArray(val) ? val[1] : '';
       if (Array.isArray(val)) fitIconInk(img, val[2]);
@@ -685,7 +687,7 @@
     // rather than handing fitColumns() something it has to re-validate.
     function colsOr(v, dflt) {
       var n = parseInt(v, 10);
-      return (n >= 2 && n <= 6) ? n : dflt;
+      return (n >= 2 && n <= 8) ? n : dflt;
     }
     // Until a full year of snapshots exists the year sorts rank by the gain
     // since this install began recording, so they say so, with the date.
@@ -714,7 +716,10 @@
           // rather than handed straight to view.sort
           if (j && j.defaultSort && optFor(j.defaultSort).v === j.defaultSort) defaultSort = j.defaultSort;
           if (j) {
-            cardsPerRow = colsOr(j.cardsPerRow, 3);
+            savedCols = colsOr(j.cardsPerRow, 5);
+            // a cards-per-row preview in the open drawer is left alone, like the theme's
+            if (!(settingsPanel && openDrawerNow === settingsPanel)) cardsPerRow = savedCols;
+            ctSaved(j);
             hideIncompatible = !!j.hideIncompatible;
             fitColumns();
           }
@@ -1029,7 +1034,7 @@
     function showDrawer() {
       clearTimeout(holdDrawer.t);
       var host = document.getElementById('sidenavContent');
-      if (host) host.classList.remove('asga-drawer-wait', 'asga-drawer-slow');
+      if (host) host.classList.remove('asga-drawer-wait', 'asga-drawer-slow', 'asga-drawer-quick');
       bgHold(false);
     }
 
@@ -1057,10 +1062,53 @@
       return /community\.applications\/include\/exec\.php/.test((o && o.url) || '') &&
         /(^|&)action=(getPopupDescription|getRepoDescription)(&|$)/.test(typeof o.data === 'string' ? o.data : '');
     }
+    // CA's drawer answers, kept per request (app name and template path) for
+    // DRAWER_MEMO_MS, the newest DRAWER_MEMO_MAX only.
+    var DRAWER_MEMO_MS = 600000, DRAWER_MEMO_MAX = 30;
+    var drawerMemoMap = {}, drawerMemoKeys = [];
+    // Unraid appends csrf_token to every POST body, after CA's own fields; it
+    // is not part of what is being asked, so it is not part of the key.
+    function drawerMemoKey(data) { return String(data || '').replace(/&csrf_token=[^&]*/, ''); }
+    function drawerMemo(key) {
+      key = drawerMemoKey(key);
+      var m = drawerMemoMap[key];
+      if (!m) return '';
+      if (Date.now() - m.at > DRAWER_MEMO_MS) { delete drawerMemoMap[key]; return ''; }
+      return m.text;
+    }
+    function drawerMemoPut(key, text) {
+      key = drawerMemoKey(key);
+      if (!drawerMemoMap[key]) drawerMemoKeys.push(key);
+      drawerMemoMap[key] = { at: Date.now(), text: text };
+      while (drawerMemoKeys.length > DRAWER_MEMO_MAX) delete drawerMemoMap[drawerMemoKeys.shift()];
+    }
+    function drawerMemoClear() { drawerMemoMap = {}; drawerMemoKeys = []; }
     function wireDrawerRequest() {
       var jq = window.jQuery;
       if (!jq || document.body.__asgaDrawerXhr) return;
       document.body.__asgaDrawerXhr = true;
+      // Reopening the drawer the reader just closed answers from this memory:
+      // CA's own render still runs on the same JSON, only the round trip goes.
+      jq.ajaxTransport('+*', function (o) {
+        var hit = isDrawerPost(o) && drawerMemo(o.data);
+        if (!hit) return;
+        return {
+          send: function (h, done) { done(200, 'success', { text: hit }, 'Content-Type: application/json'); },
+          abort: function () {}
+        };
+      });
+      jq(document).ajaxSend(function (ev, xhr, o) {
+        // a pin, favourite, install or any other write can change what the
+        // drawer shows, so the memory is dropped; reads (get*) leave it
+        var act = /(^|&)action=([^&]*)/.exec(typeof o.data === 'string' ? o.data : '');
+        if (/community\.applications\/include\/exec\.php/.test(o.url || '') && act && !/^get/.test(act[2])) drawerMemoClear();
+      });
+      jq(document).ajaxComplete(function (ev, xhr, o) {
+        if (!isDrawerPost(o) || xhr.status !== 200) return;
+        var j = null;
+        try { j = JSON.parse(xhr.responseText); } catch (e) {}
+        if (j && !j.error && j.description) drawerMemoPut(o.data, xhr.responseText);
+      });
       jq(document).ajaxSend(function (ev, xhr, o) {
         if (!isDrawerPost(o)) return;
         var host = document.getElementById('sidenavContent');
@@ -1202,8 +1250,19 @@
     function openSidebar(p, n) {
       openPath = p || '';
       lastDrawerOpen = function () { openSidebar(p, n); };
+      // CA waits a fixed 500ms before asking for the drawer. When the answer is
+      // already in drawerMemo there is nothing to wait for, so that one timer
+      // runs at once; every other timer CA sets is left alone. The panel is
+      // also marked quick: it is ready within a frame or two, so the Loading
+      // wheel stays off rather than flashing for that moment.
+      var jq = window.jQuery, st = window.setTimeout;
+      var hit = jq && drawerMemo(jq.param({ action: 'getPopupDescription', appName: n, appPath: p }));
+      var qh = document.getElementById('sidenavContent');
+      if (qh) qh.classList.toggle('asga-drawer-quick', !!hit);
       holdDrawer();
+      if (hit) window.setTimeout = function (fn, ms) { return st.call(window, fn, ms === 500 ? 0 : ms); };
       try { window.showSidebarApp(p, n); } catch (e) {}
+      finally { window.setTimeout = st; }
     }
 
     // Screenshot lightbox. CA's own gallery (magnificPopup) closes the whole
@@ -1745,6 +1804,7 @@
         }
         if (this.src.indexOf('question.png') < 0) this.src = ICON_FALLBACK;
       };
+      if (ctBuilding) img.dataset.ctIcon = '1';
       watchTone(img);
       return img;
     }
@@ -1847,6 +1907,7 @@
       // name and blurb, with the figures and dates in a right column.
       var list = document.createElement('div');
       list.className = 'asga-repo-apps asga-grid asga-repo-grid';
+      ctMarkGrid(list);
       mine.sort(function (a, b) { return (a.sn || '').localeCompare(b.sn || ''); });
       mine.forEach(function (a) { list.appendChild(makeTile(a)); });
       list.addEventListener('click', tileClick);
@@ -2366,7 +2427,7 @@
         // this lands, and writing into a detached cell would be invisible at
         // best and wrong at worst
         if (!document.contains(cell)) return;
-        if (takeNewerLu(app, ts)) setLuCell(cell, app.lu, 'r');
+        if (takeNewerLu(app, ts)) { setLuCell(cell, app.lu, 'r'); ctRefreshApp(app); }
         else if (!app.lu) cell.textContent = 'N/A';
       };
       if (regDates[ref] != null) { done(regDates[ref]); return; }
@@ -2432,7 +2493,7 @@
       xBtn.className = 'asga-drawer-close';
       xBtn.title = 'Close';
       xBtn.setAttribute('aria-label', 'Close');
-      xBtn.textContent = '\u2715';
+      xBtn.textContent = '✕';
       xWrap.appendChild(xBtn);
       header.appendChild(title);
       header.appendChild(xWrap);
@@ -2462,7 +2523,7 @@
       var cancelBtn = document.createElement('button');
       cancelBtn.type = 'button';
       cancelBtn.className = 'asga-modal-btn asga-modal-cancel';
-      cancelBtn.textContent = 'Cancel';
+      cancelBtn.textContent = opts.cancel || 'Cancel';
       var okBtn = document.createElement('button');
       okBtn.type = 'button';
       okBtn.className = 'asga-modal-btn asga-modal-ok';
@@ -2476,7 +2537,7 @@
       var close = function () { ov.remove(); document.removeEventListener('keydown', key, true); };
       var key = function (ev) { if (ev.key === 'Escape') close(); };
       okBtn.addEventListener('click', function () { close(); if (onOk) onOk(); });
-      cancelBtn.addEventListener('click', close);
+      cancelBtn.addEventListener('click', function () { close(); if (opts.onCancel) opts.onCancel(); });
       xBtn.addEventListener('click', close);
       ov.addEventListener('click', function (ev) { if (ev.target === ov) close(); });
       document.addEventListener('keydown', key, true);
@@ -2602,6 +2663,7 @@
       var a = null;
       for (var i = 0; i < APPS.length; i++) { if (APPS[i].p === p) { a = APPS[i]; break; } }
       if (!a) return;
+      if (tile.classList.contains('asga-ct')) { ctRebuildTile(tile, a); return; }
       var fresh = addedSpan(a, true);
       if (!fresh) { if (old) old.remove(); return; }
       if (old) old.replaceWith(fresh);
@@ -2771,7 +2833,752 @@
         (r.stars > 0 ? ', ' + r.stars.toLocaleString() + ' GitHub stars across them' : '');
       return s;
     }
-    function makeTile(a) {
+    // ---- card themes ----
+    //
+    // Nine designs for the app cards, picked in Settings. 'classic' is the
+    // card makeTile() has always drawn; the rest are built by CT_BUILD[key],
+    // one function each, from the same data. Every class they use is
+    // prefixed ct- and every rule for them is scoped under .asga-ct (see
+    // inject.css), because Community Applications and Unraid both carry global
+    // CSS. The button row is the classic one (buildBtns), so tileClick works
+    // on a themed card without knowing it is one.
+    var CARD_THEMES = [
+      ['classic', 'Classic'],
+      ['A1', 'Trading card: full art'],
+      ['B1a', 'Medal ribbon: shaded corner'],
+      ['B1b', 'Medal ribbon: corner tab'],
+      ['B2a', 'Medal citation: shaded corner'],
+      ['B2b', 'Medal citation: corner tab'],
+      ['C1', 'Movie poster'],
+      ['D1', 'Game cartridge'],
+      ['E', 'App Facts']
+    ];
+    // What the pickers show: one entry per design, and a second Corner label
+    // choice beside it for the two medal designs, which come in a shaded
+    // corner (a) and a corner tab (b). The saved value stays the full key
+    // above (B1a, B2b...), so no saved setting changes meaning.
+    var CT_STYLES = [
+      ['classic', 'Classic'], ['A1', 'Trading card'], ['B1', 'Medal ribbon'], ['B2', 'Medal citation'],
+      ['C1', 'Movie poster'], ['D1', 'Game cartridge'], ['E', 'App Facts']
+    ];
+    var CT_CORNERS = [['a', 'Shaded corner'], ['b', 'Corner tab']];
+    function ctHasCorner(style) { return style === 'B1' || style === 'B2'; }
+    // The status label (New, Updated, Trending, Rising) can sit in each
+    // design's own place ('') or in a shaded corner (a) or corner tab (b),
+    // on every design. The choice rides on the saved key as a last letter
+    // (Ea, C1b, classica); a medal has no place of its own, so its '' is a.
+    var CT_LABELS = [['', 'Theme\u2019s own'], ['a', 'Shaded corner'], ['b', 'Corner tab']];
+    var CT_LBL_RE = /^(classic|A1|C1|D1|E)([ab])$/;
+    function ctSplit(key) {
+      if (key.length === 3 && ctHasCorner(key.slice(0, 2))) return [key.slice(0, 2), key.slice(2)];
+      var m = CT_LBL_RE.exec(key);
+      return m ? [m[1], m[2]] : [key, ''];
+    }
+    function ctJoin(style, corner) {
+      if (ctHasCorner(style)) return ctThemeOr(style + (corner === 'b' ? 'b' : 'a'));
+      return ctThemeOr(style + (corner === 'a' || corner === 'b' ? corner : ''));
+    }
+    // what the grid shows now (a settings preview may differ from what is
+    // saved), and what the server holds
+    var cardTheme = 'classic', cardAccent = 'system';
+    var savedTheme = 'classic', savedAccent = 'system';
+    // the themed cards' hover motion (lift, medal spin, shine, title scroll)
+    var cardMotion = true, savedMotion = true;
+    // how app names are cased: theme | author | upper | title | lower
+    var CT_NAMES = ['theme', 'author', 'upper', 'title', 'lower'];
+    var cardNames = 'theme', savedNames = 'theme';
+    function ctNamesOr(v) { return CT_NAMES.indexOf(v) >= 0 ? v : 'theme'; }
+    function ctSetNames(v) {
+      v = ctNamesOr(v);
+      var changed = v !== cardNames;
+      cardNames = v;
+      document.body.classList.toggle('asga-names-set', v !== 'theme');
+      if (changed) {
+        var y = window.scrollY;
+        render(); fitTitles();
+        try { window.scrollTo(0, y); } catch (e) {}
+      }
+    }
+    function ctSetMotion(on) {
+      cardMotion = !!on;
+      document.body.classList.toggle('asga-motion-off', !cardMotion);
+    }
+    // true only while appIcon() is building a themed card's icon, so the
+    // image is marked before its tone can arrive
+    var ctBuilding = false;
+    function ctThemeOr(v) {
+      if (v === 'A3') return 'A1'; // the retired text-on-art card shows as full art
+      if (CT_LBL_RE.test(v)) return v;
+      for (var i = 0; i < CARD_THEMES.length; i++) if (CARD_THEMES[i][0] === v) return v;
+      return 'classic';
+    }
+    function ctHexOr(v) {
+      v = String(v == null ? '' : v).replace(/^#/, '');
+      return /^[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : '';
+    }
+    function ctAccentOr(v) { return ctHexOr(v) || 'system'; }
+    function ctLum(v) { return .299 * v[0] + .587 * v[1] + .114 * v[2]; }
+    // The accent the cards wear, and the ink that reads on it
+    function ctAccentVals() {
+      if (cardAccent === 'system') return ['var(--brand-orange, #ff8c2f)', '#1d1b1b'];
+      var v = [parseInt(cardAccent.slice(0, 2), 16), parseInt(cardAccent.slice(2, 4), 16), parseInt(cardAccent.slice(4, 6), 16)];
+      return ['#' + cardAccent, ctLum(v) > 150 ? '#1d1b1b' : '#fff'];
+    }
+    function ctMarkGrid(grid) {
+      if (!grid) return;
+      grid.classList.toggle('asga-grid-ct', ctSplit(cardTheme)[0] !== 'classic');
+      var v = ctAccentVals();
+      grid.style.setProperty('--asga-card-accent', v[0]);
+      grid.style.setProperty('--asga-card-accent-ink', v[1]);
+    }
+    function ctMarkAll() {
+      ctMarkGrid(document.getElementById('asga-grid'));
+      var repo = document.querySelectorAll('.asga-repo-grid');
+      for (var i = 0; i < repo.length; i++) ctMarkGrid(repo[i]);
+    }
+    // What the server says is saved. A settings preview in progress is left
+    // alone: it ends on Apply or on closing the drawer.
+    function ctSaved(j) {
+      if (!j) return;
+      savedTheme = ctThemeOr(j.cardTheme);
+      savedAccent = ctAccentOr(j.cardAccent);
+      savedMotion = j.cardMotion !== false;
+      savedNames = ctNamesOr(j.cardNames);
+      if (settingsPanel && openDrawerNow === settingsPanel) return;
+      cardTheme = savedTheme; cardAccent = savedAccent;
+      ctSetMotion(savedMotion);
+      cardNames = savedNames;
+      document.body.classList.toggle('asga-names-set', cardNames !== 'theme');
+      ctMarkAll();
+    }
+    // Show a theme and accent now. A new theme repaints the whole grid (no
+    // stale markup survives) and keeps the reader's place on the page.
+    function ctSetLook(theme, accent) {
+      var changed = theme !== cardTheme;
+      cardTheme = theme; cardAccent = accent;
+      ctMarkAll();
+      if (changed) {
+        var y = window.scrollY;
+        render();
+        try { window.scrollTo(0, y); } catch (e) {}
+      }
+    }
+    function ctReadLook(els) {
+      var custom = els.accentMode.value === 'custom';
+      return { theme: ctJoin(els.cardStyle.value, els.cardCorner.value), accent: custom ? (ctHexOr(els.accentColor.value) || 'system') : 'system', motion: els.motion.value !== 'off', names: ctNamesOr(els.names.value) };
+    }
+    function ctRevertLook() {
+      if (cardTheme !== savedTheme || cardAccent !== savedAccent) ctSetLook(savedTheme, savedAccent);
+      if (cardMotion !== savedMotion) ctSetMotion(savedMotion);
+      if (cardNames !== savedNames) ctSetNames(savedNames);
+      if (cardsPerRow !== savedCols) { cardsPerRow = savedCols; fitColumns(); fitTitles(); }
+    }
+
+    // ---- category icons: one per Community Applications category ----
+    var CT_CAT_LIST = [
+      ['AI', '#8b5cf6', '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M10 10h4v4h-4zM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/>', 'ai'],
+      ['Backup', '#0f9d8a', '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>', 'backup'],
+      ['Cloud', '#0ea5e9', '<path d="M7 18h10a4 4 0 0 0 .6-8A6 6 0 0 0 6.1 9.2 4.5 4.5 0 0 0 7 18z"/>', 'cloud'],
+      ['Crypto', '#d4a017', '<circle cx="12" cy="12" r="9"/><path d="M9.5 8h3.8a2 2 0 0 1 0 4H9.5h4.3a2 2 0 0 1 0 4H9.5zM11 6v2m0 8v2"/>', 'crypto'],
+      ['Downloaders', '#16a34a', '<path d="M12 3v12M7 10l5 5 5-5M4 20h16"/>', 'downloaders'],
+      ['Drivers', '#78716c', '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>', 'drivers'],
+      ['Game servers', '#db2777', '<rect x="2" y="7" width="20" height="11" rx="4"/><path d="M7 11v3M5.5 12.5h3"/><circle cx="16" cy="11.5" r=".6"/><circle cx="18" cy="13.5" r=".6"/>', 'gameservers'],
+      ['Home automation', '#f59e0b', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>', 'homeautomation'],
+      ['Media apps', '#e0453a', '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9l5 3-5 3z"/>', 'mediaapp', 'mediaapps'],
+      ['Media servers', '#5b6cf0', '<rect x="4" y="3" width="16" height="7" rx="1.5"/><rect x="4" y="14" width="16" height="7" rx="1.5"/><path d="M8 6.5h.01M8 17.5h.01"/>', 'mediaserver', 'mediaservers'],
+      ['Network', '#1d91e6', '<circle cx="12" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><circle cx="19" cy="19" r="2"/><path d="M12 7v5M12 12l-5.5 5.5M12 12l5.5 5.5"/>', 'network'],
+      ['Other', '#8a8a92', '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>', 'other'],
+      ['Plugins', '#a855f7', '<path d="M4 8h4a2 2 0 1 1 4 0h4v4a2 2 0 1 1 0 4v4H4z"/>', 'plugins', 'plugin'],
+      ['Productivity', '#3fa34d', '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>', 'productivity'],
+      ['Security', '#dc4c2a', '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/>', 'security'],
+      ['Tools', '#d97706', '<path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.5 2.5-2.4-.6-.6-2.4z"/>', 'tools']
+    ];
+    var CT_CATS = {};
+    CT_CAT_LIST.forEach(function (c) { for (var i = 3; i < c.length; i++) CT_CATS[c[i]] = c; });
+    function ctCatInfo(name) { return CT_CATS[String(name || '').toLowerCase().replace(/[^a-z]/g, '')] || CT_CATS.other; }
+    // Primary category and the rest, from the same list makeTile reads. CA files
+    // "MediaApp:Video Tools:Utilities" and the like; the first token's parent is
+    // the primary, everything else is the muted remainder.
+    function ctCatParts(a) {
+      var cats = a.cf ? allCategories(a.cf).split(', ') : [];
+      if (!cats.length && a.ct) cats = String(a.ct).replace(/ and \d+ more$/, '').split(/,\s*/);
+      cats = cats.filter(Boolean);
+      if (!cats.length) return { cp: '', cr: '' };
+      var show = function (n) { var i = ctCatInfo(n); return CT_CATS[String(n).toLowerCase().replace(/[^a-z]/g, '')] ? i[0] : n; };
+      var first = cats[0], colon = first.indexOf(':');
+      var parent = colon > 0 ? first.slice(0, colon) : first;
+      var rest = [];
+      if (colon > 0 && first.slice(colon + 1).trim()) rest.push(first.slice(colon + 1).trim());
+      for (var i = 1; i < cats.length; i++) {
+        var c = cats[i], k = c.indexOf(':');
+        rest.push(k > 0 ? show(c.slice(0, k)) + (c.slice(k + 1).trim() ? ': ' + c.slice(k + 1).trim() : '') : show(c));
+      }
+      return { cp: show(parent), cr: rest.join(', ') };
+    }
+
+    // ---- small helpers the designs share ----
+    var CT_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    var CT_NIL = '<span class="ct-nil" title="Not available">–</span>';
+    function ctEsc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    // Day and month while it is recent, month and year once it is old
+    function ctWhen(ts) {
+      var x = new Date(ts * 1000), age = (Date.now() / 1000 - ts) / 86400;
+      return age < 300 ? x.getDate() + ' ' + CT_MON[x.getMonth()] : CT_MON[x.getMonth()] + ' ' + x.getFullYear();
+    }
+    function ctNil(v) { return v == null ? CT_NIL : v; }
+    // the Updated date, or 0 when there is none or it has not happened yet
+    function ctLu(a) { return (a.lu > 0 && a.lu * 1000 <= Date.now() + 86400000) ? a.lu : 0; }
+    // The Added date, resolved the way addedSpan() resolves it, as a number
+    // (or null when nothing holds one)
+    function ctAddedTs(a) {
+      if (a.fx !== 1) {
+        if (!a.fs) return null;
+        queueAdded(a);
+        var pub = addedMap[a.p];
+        return pub > 0 ? pub : a.fs;
+      }
+      queueAdded(a);
+      var r = addedMap[a.p];
+      if (r > 0) return r;
+      if (r !== undefined && a.ca) return a.ca;
+      if (r !== undefined) return null;
+      return a.fs || null;
+    }
+    // One status per card, strongest first: NEW (added in the past 7 days),
+    // RISING (this week's star pace at least twice the 23 days before, the
+    // Rising sort's own rule), TRENDING (top 5% of the catalog by stars gained
+    // this week), UPDATED (in the past 7 days). New and Updated are "fresh"
+    // when it happened since the previous visit, and show brighter.
+    var CT_WEEK = 7 * 86400;
+    var ctHotFor = null, ctHotMin = Infinity;
+    function ctHotLine() {
+      if (ctHotFor === APPS) return ctHotMin;
+      var g = [];
+      for (var i = 0; i < APPS.length; i++) if (APPS[i].t7 > 0) g.push(APPS[i].t7);
+      g.sort(function (x, y) { return y - x; });
+      ctHotFor = APPS;
+      ctHotMin = g.length ? Math.max(20, g[Math.floor(g.length * 0.05)] || g[g.length - 1]) : Infinity;
+      return ctHotMin;
+    }
+    function ctState(a) {
+      var now = Date.now() / 1000, lu = ctLu(a);
+      if (a.fs && now - a.fs < CT_WEEK) return 'new';
+      if (rise(a) >= 2) return 'rise';
+      if (a.t7 != null && a.t7 >= ctHotLine()) return 'hot';
+      if (lu && now - lu < CT_WEEK) return 'upd';
+      return '';
+    }
+    function ctFresh(a, st) {
+      if (!(lastVisitMs > 0)) return false;
+      if (st === 'new') return a.fs * 1000 > lastVisitMs;
+      if (st === 'upd') return ctLu(a) * 1000 > lastVisitMs;
+      return false;
+    }
+    // the status word, and the short fact under it
+    function ctStWord(st) { return { 'new': 'NEW', upd: 'UPDATED', hot: 'TRENDING', rise: 'RISING' }[st] || ''; }
+    function ctStFact(st, d) {
+      if (st === 'new') return ctWhen(d.a.fs);
+      if (st === 'upd') return ctWhen(d.lu);
+      return '+' + fmt(d.a.t7) + ' \u2605';
+    }
+    // App names, cased the way Settings asks
+    function ctCaseName(n) {
+      n = String(n || '');
+      if (cardNames === 'upper') return n.toUpperCase();
+      if (cardNames === 'lower') return n.toLowerCase();
+      if (cardNames === 'title') return n.replace(/(^|[\s_\-.])(\S)/g, function (m, p, c) { return p + c.toUpperCase(); });
+      return n;
+    }
+    function ctHsl(h, s, l) {
+      var q = s * Math.min(l, 1 - l);
+      var f = function (n) { var k = (n + h / 30) % 12; return l - q * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1))); };
+      return [f(0), f(8), f(4)].map(function (v) { return Math.round(v * 255); });
+    }
+    // a colour from the name, for an app whose icon gives none
+    function ctNameTone(s) {
+      var h = 0;
+      s = String(s || '');
+      for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+      return ctHsl(h % 360, .5, .46);
+    }
+    function ctSetTone(tile, v) {
+      tile.style.setProperty('--ct-tone', v.join(','));
+      tile.style.setProperty('--ct-ink', ctLum(v) > 165 ? '#1d1b1b' : '#fff');
+      // cartridge stats: the shell is the tone mixed 68% with grey. The stat
+      // text is a deep or a pale shade of that same shell (never flat black or
+      // white), whichever reads with more contrast on it.
+      var lin = function (c) { c /= 255; return c <= .03928 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4); };
+      var lum = function (c) { return .2126 * lin(c[0]) + .7152 * lin(c[1]) + .0722 * lin(c[2]); };
+      var shell = v.map(function (c) { return c * .68 + 140 * .32; });
+      var Ls = lum(shell);
+      var Ld = lum(shell.map(function (c) { return c * .18; }));
+      var Ll = lum(shell.map(function (c) { return c * .05 + 255 * .95; }));
+      var useDark = (Ls + .05) / (Ld + .05) >= (Ll + .05) / (Ls + .05);
+      tile.style.setProperty('--ct-semb', useDark ? 'color-mix(in srgb, var(--ct-shellc) 18%, #000)' : 'color-mix(in srgb, var(--ct-shellc) 5%, #fff)');
+      tile.style.setProperty('--ct-semb-glow', useDark ? 'color-mix(in srgb, var(--ct-shellc) 40%, #fff)' : 'color-mix(in srgb, var(--ct-shellc) 45%, #000)');
+    }
+    function ctData(a) {
+      var cp = ctCatParts(a), rep = repFor(a.au), lu = ctLu(a), added = ctAddedTs(a), plug = a.ty === 'plugin';
+      var dd = {
+        a: a, n: ctCaseName(a.n), au: a.au || '', rep: rep, cp: cp.cp, cr: cp.cr,
+        s: a.s == null ? null : a.s, dl: a.dl == null ? null : a.dl,
+        g7: a.t7 == null ? null : a.t7, lu: lu, fs: added, st: ctState(a),
+        fr: false,
+        plug: plug, kindw: plug ? 'Plugin' : 'Docker', Noun: plug ? 'Installs' : 'Pulls', noun: plug ? 'installs' : 'pulls',
+        vS: a.s == null ? null : fmt(a.s), vD: a.dl == null ? null : fmt(a.dl),
+        vU: lu ? ctWhen(lu) : null, vA: added ? ctWhen(added) : null,
+        vG: a.t7 == null ? null : (a.t7 > 0 ? '+' + fmt(a.t7) : String(a.t7))
+      };
+      dd.fr = ctFresh(a, dd.st);
+      return dd;
+    }
+    // what a card's figures looked like when it was drawn, so a repaint
+    // that changes none of them can leave it alone
+    function ctSig(a) {
+      var r = repFor(a.au);
+      return a.s + '|' + (r ? r.apps + '/' + r.stars : '');
+    }
+    function ctBtxt(s, d) {
+      return ctStWord(s) + ' · ' + ctStFact(s, d).toUpperCase();
+    }
+    // the status class list: ct-new / ct-upd / ct-hot / ct-rise, plus ct-fresh
+    function ctStc(d) { return ' ct-' + d.st + (d.fr ? ' ct-fresh' : ''); }
+    var CT_STAR = '<svg class="ct-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linejoin="round"><path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/></svg>';
+    var CT_GL = {
+      star: '<path d="M12 3l2.9 5.9 6.5.9-4.7 4.6 1.1 6.5L12 17.8 6.2 20.9l1.1-6.5L2.6 9.8l6.5-.9z"/>',
+      down: '<path d="M12 4v12M6 11l6 6 6-6M5 20h14"/>',
+      upd: '<path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/>',
+      add: '<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/>'
+    };
+    function ctGl(k) { return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + CT_GL[k] + '</svg>'; }
+    function ctCatSvg(d) {
+      var c = ctCatInfo(d.cp);
+      return '<svg class="ct-cico" style="--ct-cc:' + c[1] + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>' + ctEsc(d.cp || 'Other') + '</title>' + c[2] + '</svg>';
+    }
+    function ctTsym(d) {
+      var c = ctCatInfo(d.cp);
+      return '<span class="ct-tsym" style="--ct-cc:' + c[1] + '" title="Category: ' + ctEsc(d.cp || 'Other') + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' + c[2] + '</svg></span>';
+    }
+    function ctKind(d) {
+      return d.plug
+        ? '<svg class="ct-kind" viewBox="0 0 24 24" fill="none" stroke="#a78bfa" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Plugin</title><path d="M9 2v6M15 2v6"/><path d="M6 8h12v3a6 6 0 0 1-12 0V8z"/><path d="M12 17v5"/></svg>'
+        : '<svg class="ct-kind" viewBox="0 0.5 24 24" fill="none" stroke="#1d91e6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>Docker app</title><path d="M4 12h17a1 1 0 0 1 1 1 7 7 0 0 1-7 7H9a7 7 0 0 1-7-7v-1z"/><path d="M6 12V9h3v3M10 12V9h3v3M14 12V9h3v3M10 8V5h3v3"/></svg>';
+    }
+    // Badges for an app's flags. The medal designs print them as "ct-fl"
+    // stamps, the cartridge stage as "ct-chip" pills; same flags, same words.
+    function ctFlags(d, cls) {
+      var a = d.a, k = cls || 'ct-fl';
+      function f(on, c, t, w) { return on ? '<span class="' + k + ' ' + c + '" title="' + t + '">' + w + '</span>' : ''; }
+      return f(a.xc, 'ct-xc', 'Not compatible with this version of Unraid, install unavailable', 'Not compatible') +
+        f(a.of, 'ct-of', 'Published by the people who make this software', 'Official') +
+        f(a.lt, 'ct-ur', 'Published by Unraid', 'Unraid') +
+        f(a.bt, 'ct-bt', 'A test release', 'Beta') +
+        f(a.pv, 'ct-pv', 'Runs with full access to the server', 'Privileged');
+    }
+    function ctRepT(d) {
+      var r = d.rep;
+      if (!r) return '';
+      return '(' + r.apps + (r.apps === 1 ? ' app' : ' apps') + (r.stars > 0 ? ' · ' + CT_STAR + ' ' + fmt(r.stars) : '') + ')';
+    }
+    function ctRepTitle(d) {
+      var r = d.rep;
+      return r.apps + (r.apps === 1 ? ' template' : ' templates') + ' in the catalog from this maintainer' +
+        (r.stars > 0 ? ', ' + r.stars.toLocaleString() + ' GitHub stars across them' : '');
+    }
+    function ctWho(d, pre) {
+      return '<div class="ct-ln">' + (pre || '') + (d.au
+        ? '<span data-ctslot="av"></span><span class="ct-t" title="' + ctEsc(d.au) + '">' + ctEsc(d.au) + '</span>' +
+          (d.rep ? '<span class="ct-rep" title="' + ctEsc(ctRepTitle(d)) + '">' + ctRepT(d) + '</span>' : '')
+        : '<span class="ct-t">' + CT_NIL + '</span>') + '</div>';
+    }
+    function ctCatText(d) { return d.cp ? ctEsc(d.cp) + (d.cr ? ': ' + ctEsc(d.cr) : '') : ''; }
+    function ctCatl(d, pre) {
+      return '<div class="ct-ln">' + (pre || '') + ctCatSvg(d) + '<span class="ct-t">' +
+        (d.cp ? '<b>' + ctEsc(d.cp) + (d.cr ? ':' : '') + '</b>' + (d.cr ? ' <span class="ct-cm">' + ctEsc(d.cr) + '</span>' : '') : CT_NIL) + '</span></div>';
+    }
+    function ctNm2(d) { return '<div class="ct-nm2"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>'; }
+    function ctIco(sz) { return '<span class="ct-ib" style="--ct-isz:' + sz + 'px" data-ctslot="icon"></span>'; }
+    var CT_BTNS = '<div data-ctslot="btns"></div>';
+    var CT_DE = '<div class="ct-c3" data-ctslot="de"></div>';
+    function ctTier(d) {
+      var s = d.s;
+      return s >= 10000 ? ['GOLD', '#e7c14a', 'Gold: 10k+ stars'] : s >= 1000 ? ['SILVER', '#c9cdd2', 'Silver: 1k+ stars'] : s > 0 ? ['BRONZE', '#c98a4b', 'Bronze: under 1k stars'] : s === 0 ? ['', '#6b6563', 'No GitHub stars yet'] : ['', '#6b6563', 'No GitHub star count'];
+    }
+
+    // ---- the designs ----
+    // trading card (A1)
+    function ctHp(d) { return '<div class="ct-hp"><small>STARS</small><b>' + ctNil(d.vS) + '</b>' + ctTsym(d) + '</div>'; }
+    function ctFoil(d) { return d.st ? '<span class="ct-foil' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : ''; }
+    function ctInfo(d) {
+      return '<div class="ct-info">' + ctCatSvg(d) + '<span class="ct-t" title="' + ctCatText(d) + '">' + (ctCatText(d) || CT_NIL) + '</span>' + ctFoil(d) + '</div>';
+    }
+    function ctAtk(g, col, l, v) { return '<div class="ct-atk"><span class="ct-cost" style="--ct-cc:' + col + '">' + ctGl(g) + '</span><span class="ct-al">' + l + '</span><b>' + v + '</b></div>'; }
+    function ctTcBody(d) {
+      return '<div class="ct-b"><div class="ct-abil"><span class="ct-tag">ABOUT</span>' + CT_DE + '</div></div>' +
+        '<div class="ct-d">' + ctAtk('down', '#2a8be0', d.Noun, ctNil(d.vD)) + ctAtk('star', '#d9a21b', 'Stars this week', ctNil(d.vG)) + '</div>' +
+        '<div class="ct-f"><div class="ct-wrr"><div><small>updated</small><b>' + ctNil(d.vU) + '</b></div><div><small>added</small><b>' + ctNil(d.vA) + '</b></div></div></div>';
+    }
+    function ctColl(d) {
+      return '<div class="ct-coll"><span class="ct-il">Illus.</span>' + (d.au
+        ? '<span data-ctslot="av"></span><span class="ct-t">' + ctEsc(d.au) + '</span><span class="ct-rep">' + ctRepT(d) + '</span>'
+        : '<span class="ct-t">' + CT_NIL + '</span>') + '<span class="ct-kd">' + d.kindw + '</span></div>';
+    }
+    function ctStg(d) { return '<div class="ct-stg"><span>' + d.kindw + '</span>' + ctFlags(d, 'ct-chip') + '</div>'; }
+    function ctNb(d) { return '<div class="ct-nb">' + ctNm2(d) + ctHp(d) + '</div>'; }
+    function ctBuildA1(d) {
+      return '<div class="ct-h ct-rays"><span class="ct-sheen"></span>' + ctStg(d) + ctNb(d) + '<div class="ct-pic">' + ctIco(70) + '</div>' + ctInfo(d) + '</div>' +
+        ctTcBody(d) + '<div class="ct-x"><div class="ct-pan">' + CT_BTNS + '</div>' + ctColl(d) + '</div>';
+    }
+    // medals (B1a, B1b, B2a, B2b)
+    function ctCn(d, corner) {
+      return d.st ? '<span class="ct-cn ct-' + corner + ctStc(d) + '"><b>' + ctStWord(d.st) + '</b><small>' + ctStFact(d.st, d) + '</small></span>' : '';
+    }
+    function ctStars(d) { return '<div class="ct-stars">' + (d.s > 0 ? CT_STAR + fmt(d.s) + (d.s === 1 ? ' star' : ' stars') : '') + '</div>'; }
+    function ctMedVars(d) { var t = ctTier(d); return '--ct-tier:' + t[1] + ';--ct-tierc:' + (d.s > 0 ? t[1] : 'var(--ct-mut)'); }
+    function ctStrip(d) {
+      var c = function (col, g, l, v) { return '<div style="--ct-c:' + col + '">' + ctGl(g) + '<b>' + v + '</b><small>' + l + '</small></div>'; };
+      return '<div class="ct-strip">' + c('#d9a21b', 'star', 'this week', ctNil(d.vG)) + c('#2a8be0', 'down', d.noun, ctNil(d.vD)) + c('#8b6ee0', 'upd', 'updated', ctNil(d.vU)) + c('#e0622a', 'add', 'added', ctNil(d.vA)) + '</div>';
+    }
+    function ctBuildB1(d, corner) {
+      var t = ctTier(d);
+      return ctCn(d, corner) + '<div class="ct-h" style="' + ctMedVars(d) + '"><div class="ct-ribbon"></div><div class="ct-disc" title="' + t[2] + '">' + ctIco(74) + '</div>' + ctStars(d) + ctNm2(d) +
+        '<div class="ct-kc">' + ctKind(d) + d.kindw + ctFlags(d) + '</div></div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-f">' + ctStrip(d) + '</div><div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    function ctBuildB2(d, corner) {
+      var t = ctTier(d);
+      var r = function (c, l, v) { return '<div><span class="ct-ri" style="--ct-c:' + c + '"></span><span>' + l + '</span><b>' + v + '</b></div>'; };
+      return ctCn(d, corner) + '<div class="ct-h" style="' + ctMedVars(d) + '"><div class="ct-hang"><div class="ct-ribbon"></div><div class="ct-disc" title="' + t[2] + '">' + ctIco(74) + '</div></div>' +
+        '<div class="ct-side"><div class="ct-tier">' + t[0] + '</div>' + ctNm2(d) + '<div class="ct-kc">' + ctKind(d) + d.kindw + ctFlags(d) + '</div></div></div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-f"><div class="ct-medrows">' + r('#d9a21b', 'Stars', ctNil(d.vS)) + r('#2a8be0', d.Noun, ctNil(d.vD)) + r('#8b6ee0', 'Updated', ctNil(d.vU)) + r('#e0622a', 'Added', ctNil(d.vA)) + '</div></div>' +
+        '<div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    // movie poster (C1)
+    var CT_LAUREL = '<svg viewBox="0 0 13 30" fill="currentColor"><path d="M10 29C5 25 3 19 4 13 5 8 7 4 10 1 8.6 5 8 8 8 12c0 6 1 11 2 17z" opacity=".9"/><ellipse cx="5" cy="8" rx="1.8" ry="3.4" transform="rotate(-30 5 8)"/><ellipse cx="3.2" cy="14.5" rx="1.8" ry="3.4" transform="rotate(-10 3.2 14.5)"/><ellipse cx="3.6" cy="21" rx="1.8" ry="3.4" transform="rotate(10 3.6 21)"/></svg>';
+    function ctLaurel(top, bot) {
+      return '<div class="ct-laurel">' + CT_LAUREL + '<div><b>' + top + '</b><small>' + bot + '</small></div>' + CT_LAUREL.replace('<svg ', '<svg style="transform:scaleX(-1)" ') + '</div>';
+    }
+    function ctHonour(d) {
+      var a = d.a;
+      return a.of ? ctLaurel('OFFICIAL', 'SELECTION') : a.lt ? ctLaurel('UNRAID', 'ORIGINAL') : a.bt ? ctLaurel('SNEAK', 'PREVIEW') : '';
+    }
+    function ctStarLaurel(d) { return d.s > 0 ? ctLaurel(fmt(d.s), 'GITHUB STARS') : d.s === 0 ? ctLaurel('INDIE', 'DEBUT') : ctLaurel('LIMITED', 'RELEASE'); }
+    function ctBilling(d) {
+      var l1 = [d.vD == null ? '' : '<b>' + d.vD + '</b> ' + (d.vD === '1' ? d.noun.replace(/s$/, '') : d.noun), d.vS == null ? '' : '<b>' + d.vS + '</b> ' + (d.vS === '1' ? 'star' : 'stars')].filter(Boolean).join(' · ');
+      var l2 = (d.vA ? 'in servers <b>' + d.vA + '</b>' : '') + (d.vU ? (d.vA ? ' · ' : '') + 'updated <b>' + d.vU + '</b>' : '');
+      return '<div class="ct-bill">' + (d.a.pv
+        ? '<div class="ct-rt" title="Needs privileged access to the server"><b>P</b><small>PRIVILEGED</small></div>'
+        : '<div class="ct-rt" title="Runs without special access"><b>G</b><small>GENERAL</small></div>') +
+        '<div class="ct-lines"><div>' + l1 + '</div><div>' + l2 + '</div></div></div>';
+    }
+    function ctBuildC1(d) {
+      return '<div class="ct-h"><div class="ct-ptop' + (d.st ? ctStc(d) : '') + '">' + (d.st ? ctBtxt(d.st, d) : '') + '</div>' +
+        '<div class="ct-laurels">' + ctStarLaurel(d) + ctHonour(d) + '</div>' +
+        '<div class="ct-pic">' + ctIco(72) + '</div><div class="ct-ttl"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>' +
+        '<div class="ct-prod">' + (d.au ? ctEsc(d.au) + '&nbsp;presents' : '') + '</div></div>' +
+        '<div class="ct-b">' + ctWho(d, '<span class="ct-lbl">From</span>') + ctCatl(d, '<span class="ct-lbl">Genre</span>') + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-f">' + ctBilling(d) + '</div><div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    // game cartridge (D1)
+    function ctEmb(v, l) { return '<div class="ct-emb"><b>' + v + '</b><small>' + l + '</small></div>'; }
+    function ctBuildD1(d) {
+      var bdg = d.st ? '<span class="ct-bdg' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '';
+      return '<div class="ct-h"><div class="ct-ridges"></div><div class="ct-lab-t"><div class="ct-kstrip ct-onDark"><span>' + d.kindw + '</span>' + ctFlags(d) + bdg + '</div>' +
+        '<div class="ct-art ct-rays">' + ctIco(56) + ctNm2(d) + '</div></div></div>' +
+        '<div class="ct-b"><div class="ct-lab-m">' + ctWho(d) + ctCatl(d) + '</div></div><div class="ct-d"><div class="ct-lab-b">' + CT_DE + '</div></div>' +
+        '<div class="ct-f"><div class="ct-sb"><div class="ct-mold"><span class="ct-arw">&#9660;</span>' + ctEmb(ctNil(d.vS), 'stars') + ctEmb(ctNil(d.vD), d.noun) + ctEmb(ctNil(d.vU), 'updated') + ctEmb(ctNil(d.vA), 'added') + '</div></div><div class="ct-pcb"></div></div>' +
+        '<div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    // App Facts (E)
+    function ctBuildE(d) {
+      var bar = function (v, M) { return v ? Math.max(4, Math.round(Math.log10(v + 1) / Math.log10(M + 1) * 100)) : 0; };
+      var r = function (l, v, meter) { return '<div class="ct-fr"><b>' + l + '</b><span>' + v + '</span>' + meter + '</div>'; };
+      var mt = function (v, M) { return v == null ? '<span class="ct-meter ct-none"></span>' : '<span class="ct-meter"><span class="ct-mi" style="width:' + bar(v, M) + '%"></span></span>'; };
+      return '<div class="ct-h"><div class="ct-est' + (d.st ? ctStc(d) : '') + '">' + (d.st ? ctBtxt(d.st, d) : '') + '</div>' + ctIco(72) + ctNm2(d) +
+        '<div class="ct-serv">' + ctKind(d) + '<span class="ct-sv">Serving: 1 ' + (d.plug ? 'plugin' : 'container') + '</span>' + ctFlags(d) + '</div></div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-f"><div class="ct-hd"><span>Amount</span><span>vs. top app</span></div>' + r('Stars', ctNil(d.vS), mt(d.s, 40265)) + r(d.Noun, ctNil(d.vD), mt(d.dl, 106570901)) +
+        r('Updated', ctNil(d.vU), '<span class="ct-meter ct-nil"></span>') + r('Added', ctNil(d.vA), '<span class="ct-meter ct-nil"></span>') + '</div>' +
+        '<div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    var CT_BUILD = {
+      A1: ctBuildA1,
+      B1a: function (d) { return ctBuildB1(d, 'shade'); }, B1b: function (d) { return ctBuildB1(d, 'tab'); },
+      B2a: function (d) { return ctBuildB2(d, 'shade'); }, B2b: function (d) { return ctBuildB2(d, 'tab'); },
+      C1: ctBuildC1, D1: ctBuildD1, E: ctBuildE
+    };
+    // the mockup's group classes: .tc, .md, .pst and the design's own
+    var CT_FAMILY = {
+      A1: ['tc', 'A1'],
+      B1a: ['md', 'B1', 'cvar'], B1b: ['md', 'B1', 'cvar'], B2a: ['md', 'B2', 'cvar'], B2b: ['md', 'B2', 'cvar'],
+      C1: ['pst', 'C1'], D1: ['D1'], E: ['E']
+    };
+
+    // ---- icon fitting on a themed card ----
+    // icontone.php answers [luminance, colour, box, fit]; fit is null or
+    // [kind, plateHex, scale, tx, ty], with tx and ty already scaled. The
+    // plate is the round .ct-ib the icon sits in.
+    function ctApplyFit(img, fit) {
+      var plate = img.parentNode;
+      if (!Array.isArray(fit) || fit.length < 5) return;
+      var sc = Number(fit[2]), tx = Number(fit[3]), ty = Number(fit[4]);
+      if (!(sc > 0.1 && sc < 8) || !isFinite(tx) || !isFinite(ty)) return;
+      img.style.transform = 'translate(' + tx + '%, ' + ty + '%) scale(' + sc + ')';
+      var hex = ctHexOr(fit[1]);
+      if (plate) {
+        plate.style.background = hex ? '#' + hex : '';
+        plate.setAttribute('data-fit', String(fit[0] || ''));
+      }
+    }
+    function ctApplyTone(tile, img, rec) {
+      if (!Array.isArray(rec)) return;
+      var rgb = hexToRgb(rec[1]);
+      if (rgb) ctSetTone(tile, rgb.split(', ').map(Number));
+      // the logo's second colour stripes the medal ribbon (see icontone.php)
+      var hex2 = ctHexOr(rec[4]);
+      if (hex2) tile.style.setProperty('--ct-rib2', '#' + hex2); else tile.style.removeProperty('--ct-rib2');
+      if (Array.isArray(rec[3])) ctApplyFit(img, rec[3]);
+      else if (rec[2] === 'svg') ctMeasureSvg(img);
+    }
+    // Called by paintTone for an icon marked as a themed card's. The record
+    // may arrive before the image is inside its card; the builder applies it
+    // then, from the same place.
+    function ctPaintTone(img, val) {
+      img.__ctRec = Array.isArray(val) ? val : null;
+      var tile = img.closest && img.closest('.asga-ct');
+      if (tile && img.__ctRec) ctApplyTone(tile, img, img.__ctRec);
+    }
+    // The server could not rasterise this one (an SVG), so the browser, which
+    // draws it anyway, fits it: the same measuring the mockup does, on the
+    // same-origin probe image measureSvgInk() already uses.
+    var ctSvgAsked = {};
+    function ctMeasureSvg(img) {
+      var url = img.currentSrc || img.src || '';
+      if (!url || ctSvgAsked[url]) return;
+      ctSvgAsked[url] = 1;
+      var probe = new Image();
+      probe.onload = function () {
+        var fit = ctCircular(probe);
+        if (!fit) return;
+        var rec = toneMap[url];
+        if (Array.isArray(rec)) {
+          rec[3] = fit;
+          try { localStorage.setItem(TONE_KEY, JSON.stringify(keepableTones())); } catch (e) {}
+        }
+        var live = document.querySelectorAll('.asga-ct img[data-ct-icon]');
+        for (var i = 0; i < live.length; i++) {
+          if ((live[i].currentSrc || live[i].src) === url) ctApplyFit(live[i], fit);
+        }
+      };
+      probe.onerror = function () {};
+      probe.src = PREFIX + 'icontone.php?svg=' + encodeURIComponent(url);
+    }
+    // Fit a logo to a circle by measuring it (a port of the mockup's
+    // circular()). Draw at 64px, find the box its solid pixels fill, then
+    // classify: a round logo ('d'), a square or rounded-square tile ('t', or
+    // 'p' when its background is patterned) or a bare mark ('m').
+    function ctCircular(img) {
+      try {
+        var N = 64, cv = document.createElement('canvas');
+        cv.width = cv.height = N;
+        var x = cv.getContext('2d'), w = img.naturalWidth || N, h = img.naturalHeight || N, k = N / Math.max(w, h);
+        x.drawImage(img, (N - w * k) / 2, (N - h * k) / 2, w * k, h * k);
+        var d = x.getImageData(0, 0, N, N).data;
+        var px = function (X, Y) {
+          X = Math.max(0, Math.min(N - 1, Math.round(X))); Y = Math.max(0, Math.min(N - 1, Math.round(Y)));
+          var i = (Y * N + X) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]];
+        };
+        var dist = function (p, q) { return Math.sqrt((p[0] - q[0]) * (p[0] - q[0]) + (p[1] - q[1]) * (p[1] - q[1]) + (p[2] - q[2]) * (p[2] - q[2])); };
+        var x0 = N, y0 = N, x1 = -1, y1 = -1, X, Y;
+        for (Y = 0; Y < N; Y++) for (X = 0; X < N; X++) {
+          if (d[(Y * N + X) * 4 + 3] > 40) { if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; }
+        }
+        if (x1 < 0) return null;
+        var bw = x1 - x0 + 1, bh = y1 - y0 + 1, cx = (x0 + x1 + 1) / 2, cy = (y0 + y1 + 1) / 2;
+        var P = function (u, v) { return px(cx - .5 + u * bw / 2, cy - .5 + v * bh / 2); };
+        var solid = function (l) { return l.every(function (p) { return p[3] > 200; }); };
+        var sq = Math.min(bw, bh) / Math.max(bw, bh) > .9;
+        var edges = solid([P(0, -.92), P(0, .92), P(-.92, 0), P(.92, 0)]);
+        var corners = solid([P(.86, .86), P(-.86, .86), P(.86, -.86), P(-.86, -.86)]);
+        var mid = solid([P(.74, .74), P(-.74, .74), P(.74, -.74), P(-.74, -.74)]);
+        var kind = sq && edges ? (corners || mid ? 'tile' : 'disc') : 'mark';
+        var reach = function (keep) {
+          var r = 0;
+          for (Y = 0; Y < N; Y++) for (X = 0; X < N; X++) {
+            if (keep(px(X, Y), X, Y)) { var dd = Math.hypot(X + .5 - cx, Y + .5 - cy); if (dd > r) r = dd; }
+          }
+          return r;
+        };
+        var s, plate = '', code = 'm', S = [];
+        if (kind !== 'mark') {
+          for (var i = 0; i < 28; i++) {
+            var t = -.6 + (i % 7) * .2;
+            S.push(kind === 'tile' ? [P(t, -.88), P(t, .88), P(-.88, t), P(.88, t)][i / 7 | 0] : (function (an) { return P(.86 * Math.cos(an), .86 * Math.sin(an)); })(i / 28 * 2 * Math.PI));
+          }
+          var med = [0, 1, 2].map(function (ch) { var v = S.map(function (p) { return p[ch]; }).sort(function (p, q) { return p - q; }); return v[v.length >> 1]; });
+          var even = S.filter(function (p) { return dist(p, med) < 36; }).length / S.length >= .8;
+          plate = med.map(function (v) { return ('0' + v.toString(16)).slice(-2); }).join('');
+          if (kind === 'disc') { s = N / Math.max(bw, bh) * 1.03; code = 'd'; }
+          else if (even) {
+            code = 't';
+            var rc = reach(function (p, X2, Y2) { return p[3] > 128 && dist(p, med) > 48 && Math.abs(X2 + .5 - cx) < bw * .45 && Math.abs(Y2 + .5 - cy) < bh * .45; });
+            s = rc ? Math.min(.38 * N / rc, N / Math.min(bw, bh) * 1.03) : N / Math.min(bw, bh) * 1.03;
+          } else { code = 'p'; s = N / Math.min(bw, bh) * 1.03; }
+        } else {
+          var lum = 0, n = 0;
+          var rm = reach(function (p) { if (p[3] > 128) { lum += .299 * p[0] + .587 * p[1] + .114 * p[2]; n++; return true; } return false; });
+          if (!rm) return null;
+          s = .40 * N / rm;
+          if (n && lum / n > 215) plate = '242426';
+        }
+        return [code, plate, Number(s.toFixed(3)), Number((s * (N / 2 - cx) / N * 100).toFixed(2)), Number((s * (N / 2 - cy) / N * 100).toFixed(2))];
+      } catch (e) { return null; }
+    }
+
+    // ---- building a themed card ----
+    function ctMonoEl(a) {
+      var m = document.createElement('span');
+      m.className = 'ct-ic ct-mono';
+      m.setAttribute('aria-hidden', 'true');
+      m.textContent = (a.n || '?').charAt(0).toUpperCase();
+      return m;
+    }
+    // An icon that failed (or never existed) becomes a letter disc on the
+    // app's colour
+    function ctToMono(img, a) {
+      var tile = img.closest && img.closest('.asga-ct'), plate = img.parentNode;
+      if (!plate) return;
+      img.replaceWith(ctMonoEl(a));
+      plate.style.background = '';
+      plate.removeAttribute('data-fit');
+      if (tile) ctSetTone(tile, ctNameTone(a.n));
+    }
+    // A maintainer's picture. onerror stops other listeners (the same hijack
+    // the tile icon guards against) and hands the parent to the caller's
+    // fallback, once the image is still attached.
+    function avatarImg(src, cls, fail) {
+      var av = document.createElement('img');
+      av.className = cls;
+      av.src = src;
+      av.loading = 'lazy';
+      av.alt = '';
+      av.onerror = function (e) {
+        if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
+        if (this.parentNode) fail(this, this.parentNode);
+      };
+      return av;
+    }
+    function ctAvPh() {
+      var s = document.createElement('span');
+      s.className = 'ct-avph';
+      s.insertAdjacentHTML('afterbegin', PERSON_ICON);
+      return s;
+    }
+    function ctAvatar(a) {
+      if (!a.mi) return ctAvPh();
+      var av = avatarImg(a.mi, 'ct-av', function (img) { img.replaceWith(ctAvPh()); });
+      return av;
+    }
+    function ctFill(tile, d) {
+      var a = d.a, slots = tile.querySelectorAll('[data-ctslot]');
+      for (var i = 0; i < slots.length; i++) {
+        var s = slots[i], k = s.getAttribute('data-ctslot');
+        if (k === 'av') s.replaceWith(ctAvatar(a));
+        else if (k === 'btns') s.replaceWith(buildBtns(a, tile, true));
+        else if (k === 'de') {
+          s.removeAttribute('data-ctslot');
+          var qwords = searchWords();
+          if (qwords.length) fillSnippet(s, a.de || '', qwords);
+          else s.textContent = a.de || '';
+          if (blocked(a) && !a.xc) {
+            var note = document.createElement('div');
+            note.className = 'asga-tile-blocked-note';
+            note.textContent = blockReason(a) + ', install unavailable';
+            s.insertBefore(note, s.firstChild);
+          }
+        } else if (k === 'icon') {
+          s.removeAttribute('data-ctslot');
+          if (!a.ic && !a.fa && !ghAvatarFor(a)) { s.appendChild(ctMonoEl(a)); continue; }
+          ctBuilding = true;
+          var img;
+          try { img = appIcon(a, 'ct-ic'); } finally { ctBuilding = false; }
+          s.appendChild(img);
+          if (img.tagName === 'IMG') {
+            var chk = function () { if ((img.currentSrc || img.src).indexOf('question.png') >= 0) ctToMono(img, a); };
+            img.addEventListener('load', chk);
+            if (img.complete && img.naturalWidth) chk();
+            var rec = img.__ctRec || toneMap[img.src];
+            if (img.parentNode && Array.isArray(rec)) ctApplyTone(tile, img, rec);
+          }
+        }
+      }
+      if (blocked(a)) tile.classList.add('asga-tile-blocked');
+    }
+    function makeThemedTile(a, key, lbl) {
+      var tile = tileRoot(a);
+      tile.classList.add('asga-ct', 'asga-ct-' + key);
+      if (lbl) tile.classList.add('ct-lbl');
+      var fam = CT_FAMILY[key];
+      for (var i = 0; i < fam.length; i++) tile.classList.add('ct-' + fam[i]);
+      var d = ctData(a);
+      // a neutral grey until the icon's own colour arrives (ctApplyTone); a
+      // hue from the name belongs only to the letter disc that stands in for
+      // a missing icon (ctToMono), never to a real logo
+      ctSetTone(tile, [128, 128, 128]);
+      tile.setAttribute('data-ctsig', ctSig(a));
+      var cn = lbl ? ctCn(d, lbl === 'b' ? 'tab' : 'shade') : '';
+      tile.insertAdjacentHTML('beforeend', (key === 'A1' ? '' : cn) + CT_BUILD[key](d));
+      // the trading card's top corner holds its star count, so its label
+      // corner sits on the art panel's corner instead
+      if (cn && key === 'A1') tile.querySelector('.ct-pic').insertAdjacentHTML('beforeend', cn);
+      ctFill(tile, d);
+      return tile;
+    }
+    function ctApp(p) {
+      for (var i = 0; i < APPS.length; i++) if (APPS[i].p === p) return APPS[i];
+      return null;
+    }
+    // The in-place repainters patch the classic card's markup; a themed card
+    // is rebuilt whole instead, flash and all.
+    function ctRebuildTile(tile, a) {
+      if (!tile || !tile.parentNode || !a) return;
+      var fresh = makeTile(a);
+      tile.replaceWith(fresh);
+      ctFit(fresh);
+    }
+    function ctRefreshApp(a) {
+      if (!a || typeof CSS === 'undefined' || !CSS.escape) return;
+      var tile = document.querySelector('#asga-grid .asga-ct[data-apppath="' + CSS.escape(a.p) + '"]');
+      if (tile) ctRebuildTile(tile, a);
+    }
+    // The poster's title is one line; one that overflows scrolls on hover.
+    // Measured after the card is in the page and again when widths change.
+    function ctFit(root) {
+      root = root || document;
+      var spans = root.querySelectorAll('.asga-ct .ct-ttl > span');
+      for (var i = 0; i < spans.length; i++) {
+        var sp = spans[i], box = sp.parentNode;
+        box.classList.remove('ct-long');
+        sp.style.removeProperty('--ct-ov');
+        sp.style.removeProperty('--ct-dur');
+        var ov = sp.scrollWidth - sp.clientWidth;
+        if (ov > 1) {
+          box.classList.add('ct-long');
+          sp.style.setProperty('--ct-ov', ov + 'px');
+          sp.style.setProperty('--ct-dur', Math.max(3, ov / 30).toFixed(1) + 's');
+        }
+      }
+    }
+
+    // The card's root element and the data the click handler and the
+    // installer read off it. Shared by the classic card and every themed one.
+    function tileRoot(a) {
       var tile = document.createElement('div');
       tile.className = 'asga-tile';
       if (flashPath && a.p === flashPath) tile.classList.add('asga-flash');
@@ -2787,6 +3594,103 @@
       if (a.rq) tile.setAttribute('data-requires', a.rq);
       if (a.po && a.po.length) tile.setAttribute('data-ports', a.po.join(','));
       tile.title = a.n;
+      return tile;
+    }
+    // The button row, shared by the classic card and every themed one. The
+    // class names are what tileClick() dispatches on, so they are the same
+    // everywhere; only the container's own class differs.
+    function buildBtns(a, tile, themed) {
+      var btns = document.createElement('div');
+      btns.className = 'asga-tile-btns';
+      btns.appendChild(mkBtn('Info', 'asga-info'));
+      if (a.ri) {
+        var isPinned = pinnedSet && pinnedSet.has(a.ri + '&' + (a.pn || ''));
+        var pb = mkBtn(isPinned ? 'Unpin' : 'Pin', 'asga-pin');
+        if (isPinned) pb.classList.add('asga-pinned');
+        btns.appendChild(pb);
+      }
+      // Project always renders, greyed out when the template carries no link,
+      // so every card in a row has the same buttons in the same places rather
+      // than a row of cards whose button count varies. 347 of the 3,889 apps
+      // in the feed have no Project URL at all: their template simply never
+      // declared one, which CA answers by leaving the entry out of its own
+      // Support menu entirely.
+      var prBtn = mkBtn('Project', 'asga-project');
+      if (!a.pr) {
+        prBtn.classList.add('asga-btn-off');
+        prBtn.title = 'This app\'s template does not list a project page';
+      }
+      btns.appendChild(prBtn);
+      // Support gets the same treatment for the same reason, on the 198 apps
+      // whose template names no support thread.
+      var suBtn = mkBtn('Support', 'asga-support');
+      if (!a.su) {
+        suBtn.classList.add('asga-btn-off');
+        suBtn.title = 'This app\'s template does not list a support thread';
+      }
+      btns.appendChild(suBtn);
+      // Straight to the maintainer's own drawer, the one the app drawer's
+      // Profile button opens. Labelled Repo rather than Maintainer because the
+      // drawer it opens is titled "<name>'s Repository" and the word has to fit
+      // a card pill beside five others.
+      var mtBtn = mkBtn('Repo', 'asga-maint');
+      if (a.rn) {
+        mtBtn.title = 'Open ' + a.rn;
+      } else {
+        mtBtn.classList.add('asga-btn-off');
+        mtBtn.title = 'This app\'s template names no maintainer repository';
+      }
+      btns.appendChild(mtBtn);
+      // An app already on this server has nothing for Install to do. A Docker
+      // container gets an Edit button instead, linking to Unraid's own
+      // container editor (see tileClick); an installed plugin, which has no
+      // container template to open, keeps the plain grey Installed marker:
+      // arrow cursor, no hover, inert under the click handler below.
+      if (isInstalled(a)) {
+        var ep = installedTemplate(a);
+        if (ep) {
+          var edBtn = mkBtn('Edit', 'asga-edit');
+          edBtn.title = 'Edit this container’s settings in Unraid';
+          tile.setAttribute('data-editpath', ep);
+          btns.appendChild(edBtn);
+        } else {
+          var instBtn = mkBtn('Installed', 'asga-btn-installed');
+          instBtn.title = 'Already installed on this server';
+          instBtn.setAttribute('aria-disabled', 'true');
+          btns.appendChild(instBtn);
+        }
+      } else {
+        var ib = mkBtn('Install', 'asga-install');
+        // Docker down: the card still lists the app and still opens its Info
+        // drawer, only Install is off, exactly as CA behaves.
+        if (blocked(a)) {
+          ib.classList.add('asga-btn-off');
+          ib.title = blockReason(a) + ', this app cannot be installed';
+        }
+        btns.appendChild(ib);
+      }
+
+      if (themed) {
+        btns.className = 'ct-btns' + (btns.children.length < 6 ? ' ct-btns-short' : '');
+        for (var bi = 0; bi < btns.children.length; bi++) {
+          var bn = btns.children[bi];
+          bn.classList.add('ct-btn');
+          if (bn.classList.contains('asga-install')) bn.classList.add('ct-go');
+          if (bn.classList.contains('asga-btn-installed') || bn.classList.contains('asga-edit')) bn.classList.add('ct-done');
+        }
+      }
+      return btns;
+    }
+    function makeTile(a) {
+      var look = ctHasCorner(ctSplit(cardTheme)[0]) ? [cardTheme, ''] : ctSplit(cardTheme);
+      if (look[0] !== 'classic' && CT_BUILD[look[0]]) return makeThemedTile(a, look[0], look[1]);
+      var tile = tileRoot(a);
+      // a corner label replaces the status flag beside the name
+      if (look[1]) {
+        tile.classList.add('asga-cl-lbl');
+        var cdd = ctData(a);
+        if (cdd.st) tile.insertAdjacentHTML('beforeend', ctCn(cdd, look[1] === 'b' ? 'tab' : 'shade'));
+      }
 
       // header: a tinted strip carrying the facts and the kind glyph, the icon
       // overlapping its bottom edge, then the name and one byline row of
@@ -2853,13 +3757,20 @@
       title.className = 'asga-tile-title';
       var name = document.createElement('div');
       name.className = 'asga-tile-name';
-      name.textContent = a.n;
+      name.textContent = ctCaseName(a.n);
       title.appendChild(name);
       // The flags sit beside the name, since they are facts about this app
       // and read as its qualifiers; the strip's corner keeps only the kind
       // glyph. fitTitles() takes their width off the room the name gets.
       var flags = document.createElement('span');
       flags.className = 'asga-tile-flags';
+      var cst = ctState(a);
+      if (cst && !look[1]) {
+        var cd = { a: a, lu: ctLu(a) };
+        flags.appendChild(mkFlag(cst === 'upd' ? 'Updated' : cst === 'hot' ? 'Trending' : cst === 'rise' ? 'Rising' : 'New',
+          'asga-flag-st asga-flag-' + cst + (ctFresh(a, cst) ? ' asga-flag-fresh' : ''),
+          { 'new': 'Added ', upd: 'Updated ', hot: 'Among the most starred this week: ', rise: 'Gaining stars much faster than usual: ' }[cst] + ctStFact(cst, cd)));
+      }
       if (a.xc) flags.appendChild(mkFlag('Not compatible', 'asga-flag-xc', 'Not compatible with this version of Unraid, install unavailable'));
       if (a.lt) flags.appendChild(mkFlag('Unraid', 'asga-flag-unraid', 'Published by Unraid'));
       if (a.of) flags.appendChild(mkFlag('Official', 'asga-flag-official',
@@ -2885,22 +3796,13 @@
         var au = document.createElement('div');
         au.className = 'asga-tile-author';
         if (a.mi) {
-          var av = document.createElement('img');
-          av.className = 'asga-tile-avatar';
-          av.src = a.mi;
-          av.loading = 'lazy';
-          av.alt = '';
-          av.onerror = function (e) {
-            // Same hijack the tile icon above guards against, and the same
-            // guard. What is left behind is the person glyph the branch below
-            // draws for a maintainer with no picture at all, so a face that
-            // fails to load reads as one that was never published rather than
-            // as a hole in the line.
-            if (e && e.stopImmediatePropagation) e.stopImmediatePropagation();
-            var line = this.parentNode;
-            this.remove();
-            if (line && !line.querySelector('.asga-bicon')) line.insertAdjacentHTML('afterbegin', PERSON_ICON);
-          };
+          // What is left behind on a failed load is the person glyph the
+          // branch below draws for a maintainer with no picture at all, so a
+          // face that fails to load reads as one that was never published.
+          var av = avatarImg(a.mi, 'asga-tile-avatar', function (img, line) {
+            img.remove();
+            if (!line.querySelector('.asga-bicon')) line.insertAdjacentHTML('afterbegin', PERSON_ICON);
+          });
           au.appendChild(av);
         } else {
           au.insertAdjacentHTML('afterbegin', PERSON_ICON);
@@ -2994,77 +3896,7 @@
 
       // Info / Pin / Project / Support / Install buttons (Project + Support are
       // direct links, no submenu)
-      var btns = document.createElement('div');
-      btns.className = 'asga-tile-btns';
-      btns.appendChild(mkBtn('Info', 'asga-info'));
-      if (a.ri) {
-        var isPinned = pinnedSet && pinnedSet.has(a.ri + '&' + (a.pn || ''));
-        var pb = mkBtn(isPinned ? 'Unpin' : 'Pin', 'asga-pin');
-        if (isPinned) pb.classList.add('asga-pinned');
-        btns.appendChild(pb);
-      }
-      // Project always renders, greyed out when the template carries no link,
-      // so every card in a row has the same buttons in the same places rather
-      // than a row of cards whose button count varies. 347 of the 3,889 apps
-      // in the feed have no Project URL at all: their template simply never
-      // declared one, which CA answers by leaving the entry out of its own
-      // Support menu entirely.
-      var prBtn = mkBtn('Project', 'asga-project');
-      if (!a.pr) {
-        prBtn.classList.add('asga-btn-off');
-        prBtn.title = 'This app\'s template does not list a project page';
-      }
-      btns.appendChild(prBtn);
-      // Support gets the same treatment for the same reason, on the 198 apps
-      // whose template names no support thread.
-      var suBtn = mkBtn('Support', 'asga-support');
-      if (!a.su) {
-        suBtn.classList.add('asga-btn-off');
-        suBtn.title = 'This app\'s template does not list a support thread';
-      }
-      btns.appendChild(suBtn);
-      // Straight to the maintainer's own drawer, the one the app drawer's
-      // Profile button opens. Labelled Repo rather than Maintainer because the
-      // drawer it opens is titled "<name>'s Repository" and the word has to fit
-      // a card pill beside five others.
-      var mtBtn = mkBtn('Repo', 'asga-maint');
-      if (a.rn) {
-        mtBtn.title = 'Open ' + a.rn;
-      } else {
-        mtBtn.classList.add('asga-btn-off');
-        mtBtn.title = 'This app\'s template names no maintainer repository';
-      }
-      btns.appendChild(mtBtn);
-      // An app already on this server has nothing for Install to do. A Docker
-      // container gets an Edit button instead, linking to Unraid's own
-      // container editor (see tileClick); an installed plugin, which has no
-      // container template to open, keeps the plain grey Installed marker:
-      // arrow cursor, no hover, inert under the click handler below.
-      if (isInstalled(a)) {
-        var ep = installedTemplate(a);
-        if (ep) {
-          var edBtn = mkBtn('Edit', 'asga-edit');
-          edBtn.title = 'Edit this container’s settings in Unraid';
-          tile.setAttribute('data-editpath', ep);
-          btns.appendChild(edBtn);
-        } else {
-          var instBtn = mkBtn('Installed', 'asga-btn-installed');
-          instBtn.title = 'Already installed on this server';
-          instBtn.setAttribute('aria-disabled', 'true');
-          btns.appendChild(instBtn);
-        }
-      } else {
-        var ib = mkBtn('Install', 'asga-install');
-        // Docker down: the card still lists the app and still opens its Info
-        // drawer, only Install is off, exactly as CA behaves.
-        if (blocked(a)) {
-          ib.classList.add('asga-btn-off');
-          ib.title = blockReason(a) + ', this app cannot be installed';
-        }
-        btns.appendChild(ib);
-      }
-
-      tile.appendChild(btns);
+      tile.appendChild(buildBtns(a, tile, false));
       return tile;
     }
     // The absolute form. CA's FirstSeen is a unix timestamp, and it floors
@@ -3373,18 +4205,35 @@
         txt.appendChild(only);
       }
     }
-    // How many 340px cards, plus their 14px gaps, fit across the grid right
-    // now. The configured cardsPerRow is the count on a window wide enough to
-    // hold it; fit is the cap a narrower window imposes, since a card never
-    // squeezes below 340px, so the grid shows the smaller of the two.
+    // Cards are drawn for a 340px column. The grid shows cardsPerRow of them
+    // unless that would make a card narrower than CARD_MIN_W, the smallest
+    // that stays readable once scaled. A card narrower than 340px is laid out
+    // at 340px and zoomed down whole (--asga-zoom), so every design, classic
+    // or themed, shrinks without any band reflowing or overflowing.
+    var CARD_W = 340, CARD_MIN_W = 260;
     function fitColumns() {
       var grid = document.getElementById('asga-grid');
       if (!grid) return;
       var w = grid.clientWidth;
       // 0 means the grid is not laid out yet, same reasoning fitTitles uses.
       if (!w) return;
-      var fit = Math.max(1, Math.floor((w + 14) / (340 + 14)));
+      var fit = Math.max(1, Math.floor((w + 14) / (CARD_MIN_W + 14)));
       var cols = Math.min(cardsPerRow, fit);
+      // Counts this window cannot show (a card would fall under CARD_MIN_W)
+      // are greyed out in the settings drawer rather than silently capped.
+      var colSel = document.querySelector('#asga-set-cols + select');
+      if (colSel) {
+        for (var oi = 0; oi < colSel.options.length; oi++) {
+          var o = colSel.options[oi];
+          o.disabled = +o.value > fit;
+          o.text = o.value + (o.disabled ? ' (Incompatible with selected Theme)' : '');
+        }
+        var colBtn = document.getElementById('asga-set-cols');
+        if (colBtn && colSel.selectedIndex >= 0) colBtn.textContent = colSel.options[colSel.selectedIndex].text;
+      }
+      var zoom = Math.min(1, (w - 14 * (cols - 1)) / cols / CARD_W);
+      grid.style.setProperty('--asga-zoom', zoom.toFixed(4));
+      grid.classList.toggle('asga-zoomed', zoom < 1);
       // Comparing against the current inline value before writing keeps a
       // resize that lands on the same column count from touching styles at
       // all, so it never fights fitTitles() over whether a repaint is due.
@@ -3420,6 +4269,7 @@
     function fitTitles(root) {
       root = root || document.getElementById('asga-grid'); if (!root) return;
       fitCats(root);
+      ctFit(root);
       var names = root.querySelectorAll('.asga-tile-name');
       if (!names.length) return;
       for (var i = 0; i < names.length; i++) names[i].style.fontSize = '';
@@ -3507,6 +4357,7 @@
       var pageItems = list.slice(start, start + view.perPage);
 
       var grid = document.getElementById('asga-grid');
+      ctMarkGrid(grid);
       grid.textContent = '';
       if (!total) {
         var empty = document.createElement('div');
@@ -3584,7 +4435,12 @@
             if (has.call(regDates, a.ri)) { if (regDates[a.ri]) paintFilledDate(a, regDates[a.ri], gen); }
             else ask(a, 'lastupdate.php', dateDone);
           }
-          if (needsGhcrCount(a) && !has.call(ghcrDl, a.ri)) ask(a, 'ghcrdl.php', dlDone);
+          // same for the GitHub registry count: a card drawn from a fresh
+          // copy of the app has lost the figure an earlier page fetched
+          if (needsGhcrCount(a)) {
+            if (has.call(ghcrDl, a.ri)) { if (ghcrDl[a.ri] != null) paintFilledDl(a, ghcrDl[a.ri], gen); }
+            else ask(a, 'ghcrdl.php', dlDone);
+          }
         }
         function dateDone(a, j) {
           var ts = (j && j.ts) || 0; regDates[a.ri] = ts;
@@ -3611,6 +4467,7 @@
         if (gen !== renderGen) return;
         if (typeof CSS === 'undefined' || !CSS.escape) return;
         var tile = document.querySelector('#asga-grid .asga-tile[data-apppath="' + CSS.escape(a.p) + '"]');
+        if (tile && tile.classList.contains('asga-ct')) { ctRebuildTile(tile, a); return; }
         var old = tile && tile.querySelector('.asga-stat-dl');
         if (!old) return;
         old.replaceWith(statSpan('asga-stat-dl', DL_ICON, a.dl, 'pull', downloadTitle(a.dl, a.ty, a.dz)));
@@ -3632,6 +4489,7 @@
         if (typeof CSS === 'undefined' || !CSS.escape) return;
         var tile = document.querySelector('#asga-grid .asga-tile[data-apppath="' + CSS.escape(a.p) + '"]');
         if (!tile) return;
+        if (tile.classList.contains('asga-ct')) { ctRebuildTile(tile, a); return; }
         var up = tile.querySelector('.asga-tile-updated');
         if (!up) return;
         // rebuilt through the same helper the initial paint uses, so a date
@@ -3723,7 +4581,12 @@
     function paintStars(stars) {
       var grid = document.getElementById('asga-grid');
       if (!grid) return;
-      var tiles = grid.querySelectorAll('.asga-tile');
+      var themed = grid.querySelectorAll('.asga-ct');
+      for (var ti = 0; ti < themed.length; ti++) {
+        var ta = ctApp(themed[ti].getAttribute('data-apppath'));
+        if (ta && ctSig(ta) !== themed[ti].getAttribute('data-ctsig')) ctRebuildTile(themed[ti], ta);
+      }
+      var tiles = grid.querySelectorAll('.asga-tile:not(.asga-ct)');
       for (var i = 0; i < tiles.length; i++) {
         var t = tiles[i];
         var p = t.getAttribute('data-apppath');
@@ -4019,7 +4882,8 @@
       for (var i = 0; i < optList.length; i++) {
         var opt = optList[i];
         var it = document.createElement('span');
-        it.className = 'asga-refitem asga-sortmenu-item' + (opt.value === curValue ? ' asga-sortmenu-cur' : '');
+        it.className = 'asga-refitem asga-sortmenu-item' + (opt.value === curValue ? ' asga-sortmenu-cur' : '') + (opt.disabled ? ' asga-sortmenu-off' : '');
+        if (opt.disabled) it.setAttribute('aria-disabled', 'true');
         it.setAttribute('data-v', opt.value);
         if (opt.title) it.title = opt.title;
         it.textContent = opt.text;
@@ -4155,6 +5019,8 @@
     function drawerEscHandler(ev) {
       if (ev.key !== 'Escape') return;
       if (openThemeMenu) { closeThemeMenu(); return; }
+      // a dialog over the drawer takes Escape itself
+      if (document.querySelector('.asga-modal-ov')) return;
       closeDrawer(openDrawerNow);
     }
 
@@ -4237,7 +5103,7 @@
     function openDrawer(d, opener) {
       // only one drawer at a time: close whatever else is open first, so the
       // two never fight over the Escape handler or the scroll lock
-      if (openDrawerNow && openDrawerNow !== d) closeDrawer(openDrawerNow);
+      if (openDrawerNow && openDrawerNow !== d && !closeDrawer(openDrawerNow)) return;
       d.opener = opener || null;
       openDrawerNow = d;
       document.body.classList.add('asga-drawer-open');
@@ -4249,8 +5115,15 @@
       // back to it
       try { d.closeBtn.focus({ preventScroll: true }); } catch (e) { d.closeBtn.focus(); }
     }
-    function closeDrawer(d) {
-      if (!d) return;
+    // Returns false when it stayed open: Settings with changes not yet
+    // applied asks first whether to save them (force skips the question).
+    function closeDrawer(d, force) {
+      if (!d) return true;
+      if (settingsPanel && d === settingsPanel) {
+        if (!force && settingsDirty()) { askSaveSettings(); return false; }
+        // anything previewed but not applied goes back to what is saved
+        ctRevertLook();
+      }
       // a fixed-position themed menu is appended to <body>, outside the
       // panel, so it would otherwise be left floating on screen with its
       // trigger already gone
@@ -4261,6 +5134,24 @@
       document.removeEventListener('keydown', drawerEscHandler, true);
       if (openDrawerNow === d) openDrawerNow = null;
       if (d.opener) try { d.opener.focus({ preventScroll: true }); } catch (e) { d.opener.focus(); }
+      return true;
+    }
+    // what the settings form holds now, as one string, to compare with what
+    // it held when it was last filled from the server
+    function settingsSnap() {
+      var els = settingsPanel.els;
+      return [els.service.value, els.notif.value, els.scanDays.value, els.sort.value, els.cols.value,
+        els.cardStyle.value, els.cardCorner.value, els.accentMode.value,
+        els.accentMode.value === 'custom' ? els.accentColor.value.toLowerCase() : '',
+        els.hideXc.value, els.motion.value, els.names.value, els.dataDir.value, els.token.value].join('\u0001');
+    }
+    function settingsDirty() {
+      return settingsPanel.base != null && settingsSnap() !== settingsPanel.base;
+    }
+    function askSaveSettings() {
+      attentionModal('You changed settings without applying them.\n\nSave them before closing?', function () {
+        applySettingsPanel(function () { closeDrawer(settingsPanel, true); });
+      }, { title: 'Unsaved settings', ok: 'Save', cancel: 'Don\u2019t save', onCancel: function () { closeDrawer(settingsPanel, true); } });
     }
 
     // ---- About / Help panel: what the plugin is, its last few changelog
@@ -4474,6 +5365,50 @@
       return addSettingsField(body, id, labelText, sel);
     }
 
+    // A one-line on/off switch. A hidden two-option <select> stays the state
+    // holder, so "els.x.value" reads and writes the same as the other fields;
+    // its value setter is wrapped so a straight assignment moves the switch.
+    function addSettingsSwitch(body, id, labelText, onV, offV) {
+      var field = document.createElement('div');
+      field.className = 'asga-settings-switchrow';
+      var label = document.createElement('span');
+      label.className = 'asga-settings-switchlabel';
+      label.id = id + '-label';
+      label.textContent = labelText;
+      var sel = document.createElement('select');
+      sel.className = 'asga-switch-state';
+      sel.hidden = true;
+      [onV, offV].forEach(function (v) {
+        var o = document.createElement('option');
+        o.value = v; o.textContent = v;
+        sel.appendChild(o);
+      });
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = id;
+      btn.className = 'asga-switch';
+      btn.setAttribute('role', 'switch');
+      btn.setAttribute('aria-labelledby', label.id);
+      var paint = function () { btn.setAttribute('aria-checked', sel.value === onV ? 'true' : 'false'); };
+      var nativeValue = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value');
+      Object.defineProperty(sel, 'value', {
+        configurable: true,
+        get: function () { return nativeValue.get.call(sel); },
+        set: function (v) { nativeValue.set.call(sel, v); paint(); }
+      });
+      btn.addEventListener('click', function () {
+        sel.value = sel.value === onV ? offV : onV;
+        sel.dispatchEvent(new Event('change'));
+      });
+      label.addEventListener('click', function () { btn.click(); });
+      paint();
+      field.appendChild(label);
+      field.appendChild(btn);
+      field.appendChild(sel);
+      body.appendChild(field);
+      return sel;
+    }
+
     function setSettingsStatus(text) {
       var el = document.getElementById('asga-set-status');
       if (el) el.textContent = text || '';
@@ -4504,14 +5439,26 @@
         });
       }
 
-      els.service = addSettingsSelect(body, 'asga-set-service', 'Enable Unraid Modern App Store', [
-        { v: 'enabled', label: 'Yes' }, { v: 'disabled', label: 'No' }
-      ]);
-      themeSettingsSelect(els.service);
-      els.notif = addSettingsSelect(body, 'asga-set-notif', 'Enable Notifications', [
-        { v: 'enabled', label: 'Yes' }, { v: 'disabled', label: 'No' }
-      ]);
-      themeSettingsSelect(els.notif);
+      // Laid out to fit without scrolling: on/off settings are one-line
+      // switches, short selects share a row, and Apply sits in a footer
+      // pinned below the scrolling body.
+      function addSection(title) {
+        var h = document.createElement('div');
+        h.className = 'asga-settings-section';
+        h.textContent = title;
+        body.appendChild(h);
+      }
+      function addRow() {
+        var r = document.createElement('div');
+        r.className = 'asga-settings-row';
+        body.appendChild(r);
+        return r;
+      }
+
+      addSection('General');
+      els.service = addSettingsSwitch(body, 'asga-set-service', 'Enable Unraid Modern App Store', 'enabled', 'disabled');
+      els.notif = addSettingsSwitch(body, 'asga-set-notif', 'Enable Notifications', 'enabled', 'disabled');
+      els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Hide incompatible apps', 'yes', 'no');
 
       // token: a password input that never carries the saved secret (the
       // endpoint never returns it either), plus a clear-token control that
@@ -4533,60 +5480,140 @@
       tokInput.parentNode.appendChild(clearWrap);
       els.token = tokInput; els.clearWrap = clearWrap;
 
-      els.scanDays = addSettingsSelect(body, 'asga-set-scandays', 'Refresh GitHub Trending Data', [
+      var row1 = addRow();
+      els.scanDays = addSettingsSelect(row1, 'asga-set-scandays', 'Trending refresh', [
         { v: '6h', label: 'Every 6 hours' }, { v: '12h', label: 'Every 12 hours' },
         { v: '1', label: 'Every day' }, { v: '2', label: 'Every 2 days' },
         { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' },
         { v: 'off', label: 'Off (new apps still fetched hourly)' }
       ]);
       themeSettingsSelect(els.scanDays);
-
       // built FROM SORT_OPTS via the same helper the toolbar's own sort
       // select uses, so this list is exactly the grid's own sort menu and
       // cannot drift out of step with it
       var sortSel = document.createElement('select');
       sortSel.className = 'asga-settings-select';
       sortSel.innerHTML = sortOptionsHtml();
-      els.sort = addSettingsField(body, 'asga-set-sort', 'Default sort order', sortSel);
+      els.sort = addSettingsField(row1, 'asga-set-sort', 'Default sort', sortSel);
       themeSettingsSelect(els.sort);
-
-      // Two to six: two for big cards, six for an ultrawide. The grid still
-      // drops columns on a window too narrow for the chosen count, so a high
-      // number is safe to pick on a laptop.
-      var colsOpts = [];
-      for (var ci = 2; ci <= 6; ci++) colsOpts.push({ v: String(ci), label: String(ci) });
-      els.cols = addSettingsSelect(body, 'asga-set-cols', 'Cards per row', colsOpts);
-      themeSettingsSelect(els.cols);
-      els.hideXc = addSettingsSelect(body, 'asga-set-hidexc', 'Hide incompatible apps', [
-        { v: 'no', label: 'No' }, { v: 'yes', label: 'Yes' }
-      ]);
-      themeSettingsSelect(els.hideXc);
 
       var dataDirInput = document.createElement('input');
       dataDirInput.type = 'text';
       dataDirInput.className = 'asga-settings-input';
       els.dataDir = addSettingsField(body, 'asga-set-datadir', 'Database directory', dataDirInput);
 
+      addSection('Cards');
+      // The design and where its status label sits, side by side in one
+      // field; the label picker shows for every design. Each select sits in its own span because the
+      // themed button is inserted beside its select in the select's parent.
+      els.cardStyle = addSettingsSelect(body, 'asga-set-cardtheme', 'Card theme', CT_STYLES.map(function (t) { return { v: t[0], label: t[1] }; }));
+      var pair = document.createElement('div');
+      pair.className = 'asga-settings-pair';
+      var styleBox = document.createElement('span');
+      var cornerBox = document.createElement('span');
+      cornerBox.className = 'asga-settings-pair-b';
+      els.cardStyle.parentNode.appendChild(pair);
+      styleBox.appendChild(els.cardStyle);
+      els.cardCorner = document.createElement('select');
+      els.cardCorner.className = 'asga-settings-select';
+      els.cardCorner.id = 'asga-set-cardcorner';
+      els.cardCorner.setAttribute('aria-label', 'Status label');
+      CT_LABELS.forEach(function (c) {
+        var o = document.createElement('option');
+        o.value = c[0]; o.textContent = c[1];
+        els.cardCorner.appendChild(o);
+      });
+      cornerBox.appendChild(els.cardCorner);
+      pair.appendChild(styleBox); pair.appendChild(cornerBox);
+      themeSettingsSelect(els.cardStyle);
+      themeSettingsSelect(els.cardCorner);
+      var cornerBtn = document.getElementById('asga-set-cardcorner');
+      if (cornerBtn) { cornerBtn.title = 'Status label'; cornerBtn.setAttribute('aria-label', 'Status label'); }
+
+      var row2 = addRow();
+      // Two to eight: more per row means smaller cards. The grid still drops
+      // columns on a window too narrow for the chosen count (see fitColumns).
+      var colsOpts = [];
+      for (var ci = 2; ci <= 8; ci++) colsOpts.push({ v: String(ci), label: String(ci) });
+      els.cols = addSettingsSelect(row2, 'asga-set-cols', 'Cards per row', colsOpts);
+      themeSettingsSelect(els.cols);
+      fitColumns(); // grey out the counts this window cannot show, before the saved settings arrive
+      // accent: the select, and the colour well beside it when Custom
+      els.accentMode = addSettingsSelect(row2, 'asga-set-accentmode', 'Accent colour', [
+        { v: 'system', label: 'Unraid' }, { v: 'custom', label: 'Custom' }
+      ]);
+      var accentPair = document.createElement('div');
+      accentPair.className = 'asga-settings-pair';
+      var accentBox = document.createElement('span');
+      els.accentMode.parentNode.appendChild(accentPair);
+      accentBox.appendChild(els.accentMode);
+      accentPair.appendChild(accentBox);
+      themeSettingsSelect(els.accentMode);
+      var colorRow = document.createElement('span');
+      colorRow.className = 'asga-settings-colorrow';
+      colorRow.hidden = true;
+      var colorIn = document.createElement('input');
+      colorIn.type = 'color';
+      colorIn.id = 'asga-set-accentcolor';
+      colorIn.className = 'asga-settings-color';
+      colorIn.value = '#ff8c2f';
+      colorIn.setAttribute('aria-label', 'Custom card accent colour');
+      colorRow.appendChild(colorIn);
+      accentPair.appendChild(colorRow);
+      els.accentColor = colorIn; els.colorRow = colorRow;
+
+      els.names = addSettingsSelect(body, 'asga-set-names', 'App name case', [
+        { v: 'theme', label: 'Theme default' }, { v: 'author', label: 'As the author wrote it' },
+        { v: 'upper', label: 'ALL CAPS' }, { v: 'title', label: 'Title Case' }, { v: 'lower', label: 'lowercase' }
+      ]);
+      themeSettingsSelect(els.names);
+      els.motion = addSettingsSwitch(body, 'asga-set-motion', 'Card animations', 'on', 'off');
+
+      // Live preview: the grid behind the drawer follows every change, and
+      // Apply saves it; closing with changes asks first (askSaveSettings).
+      var preview = function () {
+        colorRow.hidden = els.accentMode.value !== 'custom';
+        colorIn.title = colorIn.value;
+        var look = ctReadLook(els);
+        ctSetLook(look.theme, look.accent);
+        ctSetMotion(look.motion);
+        ctSetNames(look.names);
+      };
+      els.cardStyle.addEventListener('change', preview);
+      els.cardCorner.addEventListener('change', preview);
+      els.motion.addEventListener('change', preview);
+      els.names.addEventListener('change', preview);
+      els.cols.addEventListener('change', function () {
+        cardsPerRow = colsOr(els.cols.value, cardsPerRow);
+        fitColumns();
+        fitTitles();
+      });
+      els.accentMode.addEventListener('change', preview);
+      colorIn.addEventListener('input', preview);
+
+      var foot = document.createElement('div');
+      foot.className = 'asga-settings-foot';
       var actions = document.createElement('div');
       actions.className = 'asga-settings-actions';
       var applyBtn = document.createElement('button');
       applyBtn.type = 'button';
       applyBtn.className = 'asga-settings-apply';
       applyBtn.textContent = 'Apply';
-      applyBtn.addEventListener('click', applySettingsPanel);
+      applyBtn.addEventListener('click', function () { applySettingsPanel(); });
       var refreshBtn = document.createElement('button');
       refreshBtn.type = 'button';
       refreshBtn.className = 'asga-settings-refreshbtn';
       refreshBtn.textContent = 'Refresh now';
       refreshBtn.addEventListener('click', refreshFromSettingsPanel);
-      actions.appendChild(applyBtn);
       actions.appendChild(refreshBtn);
-      body.appendChild(actions);
-
+      actions.appendChild(applyBtn);
       var status = document.createElement('div');
       status.id = 'asga-set-status';
       status.className = 'asga-settings-status';
-      body.appendChild(status);
+      status.setAttribute('role', 'status');
+      actions.appendChild(status);
+      foot.appendChild(actions);
+      d.panel.appendChild(foot);
 
       d.els = els;
       settingsPanel = d;
@@ -4605,8 +5632,22 @@
       // value this select doesn't recognise leaves the field as it was
       // rather than selecting nothing
       if (j.defaultSort && optFor(j.defaultSort).v === j.defaultSort) els.sort.value = j.defaultSort;
-      els.cols.value = j.cardsPerRow ? String(j.cardsPerRow) : '3';
+      els.cols.value = j.cardsPerRow ? String(j.cardsPerRow) : '5';
+      fitColumns(); // labels the counts this window cannot show
+      var lookAccent = ctAccentOr(j.cardAccent);
+      var split = ctSplit(ctThemeOr(j.cardTheme));
+      els.cardStyle.value = split[0];
+      els.cardCorner.value = split[1];
+      els.accentMode.value = lookAccent === 'system' ? 'system' : 'custom';
+      if (lookAccent !== 'system') els.accentColor.value = '#' + lookAccent;
+      els.colorRow.hidden = els.accentMode.value !== 'custom';
+      savedTheme = ctThemeOr(j.cardTheme); savedAccent = lookAccent;
       els.hideXc.value = j.hideIncompatible ? 'yes' : 'no';
+      els.motion.value = j.cardMotion === false ? 'off' : 'on';
+      savedMotion = j.cardMotion !== false;
+      els.names.value = ctNamesOr(j.cardNames);
+      savedNames = ctNamesOr(j.cardNames);
+      els.accentColor.title = els.accentColor.value;
       els.dataDir.value = j.dataDir || '';
       // the token field is ALWAYS rendered empty: the endpoint never sends
       // the saved value back, and echoing whatever the user last typed here
@@ -4625,6 +5666,7 @@
         ? 'A token is saved. Leave this box blank to keep it, or type a new one to replace it.'
         : '';
       els.clearWrap.style.display = j.hasToken ? '' : 'none';
+      settingsPanel.base = settingsSnap();
     }
 
     function openSettingsPanel(opener) {
@@ -4677,7 +5719,7 @@
         .catch(function () { cb(null); });
     }
 
-    function applySettingsPanel() {
+    function applySettingsPanel(onSaved) {
       var els = settingsPanel.els;
       setSettingsStatus('Applying…');
       var params = new URLSearchParams();
@@ -4690,6 +5732,11 @@
       params.set('SCAN_DAYS', els.scanDays.value);
       params.set('DEFAULT_SORT', els.sort.value);
       params.set('CARDS_PER_ROW', els.cols.value);
+      var look = ctReadLook(els);
+      params.set('CARD_THEME', look.theme);
+      params.set('CARD_ACCENT', look.accent);
+      params.set('CARD_MOTION', look.motion ? 'on' : 'off');
+      params.set('CARD_NAMES', look.names);
       params.set('HIDE_INCOMPATIBLE', els.hideXc.value);
       params.set('DATA_DIR', els.dataDir.value);
       postSettingsForm(params, function (j) {
@@ -4705,14 +5752,24 @@
         // same immediate-effect contract for the column count: the grid
         // re-lays out right now, on whatever page is open, rather than
         // waiting for a reload to notice the save
-        cardsPerRow = colsOr(j.cardsPerRow, cardsPerRow);
+        cardsPerRow = savedCols = colsOr(j.cardsPerRow, cardsPerRow);
         hideIncompatible = !!j.hideIncompatible;
+        // the previewed look is now the saved one
+        savedTheme = j.cardTheme != null ? ctThemeOr(j.cardTheme) : look.theme;
+        savedAccent = j.cardAccent != null ? ctAccentOr(j.cardAccent) : look.accent;
+        cardTheme = savedTheme; cardAccent = savedAccent;
+        savedMotion = j.cardMotion != null ? j.cardMotion !== false : look.motion;
+        ctSetMotion(savedMotion);
+        savedNames = j.cardNames != null ? ctNamesOr(j.cardNames) : look.names;
+        ctSetNames(savedNames);
+        ctMarkAll();
         // render redraws the list under the new filter; fitColumns and
         // fitTitles measure the tiles it drew, so it has to come first
         render();
         fitColumns();
         fitTitles();
         setSettingsStatus('Settings applied.');
+        if (onSaved) onSaved();
       });
     }
 
@@ -5110,7 +6167,7 @@
       return bar;
     }
     function pollProgress() {
-      fetch(PREFIX + 'progress.json?_=' + Date.now()).then(function (r) { return r.ok ? r.json() : null; })
+      fetch(PREFIX + 'progress.php?_=' + Date.now()).then(function (r) { return r.ok ? r.json() : null; })
         .then(function (p) {
           var bar = ensureTopBar();
           var stale = p && p.updated_at && (Math.floor(Date.now() / 1000) - p.updated_at) > 90;
@@ -5217,6 +6274,228 @@
     // behind the loading modal. Called from render() rather than from attachUI,
     // because attachUI runs before the first paint and the point of the class is
     // that there is now something of ours to look at.
+    // What's new: shown once, after the first paint that follows an upgrade.
+    // Any way out (OK, the X, Escape, the backdrop) records WHATS_NEW_ID in
+    // localStorage and it never shows again; the next announcement gets a
+    // new id. It only opens over our own grid, so with the modern view off it
+    // waits for the first visit that has one.
+    var WHATS_NEW_ID = 'card-themes';
+    var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
+      'August', 'September', 'October', 'November', 'December'];
+    function showWhatsNew() {
+      try { if (localStorage.getItem('asga_whatsnew') === WHATS_NEW_ID) return; } catch (e) { return; }
+      if (!isOn() || !APPS.length || !document.getElementById('asga-grid')) return;
+      // Our own listing wears every theme, so the cards differ only in their
+      // design; the most starred app with an icon if it is not in the feed.
+      var a = null;
+      for (var i = 0; i < APPS.length; i++) if (APPS[i].n === 'Unraid Modern App Store') { a = APPS[i]; break; }
+      if (!a) for (var k = 0; k < APPS.length; k++) {
+        var c = APPS[k];
+        if (c.ic && !c.xc && (!a || (c.s || 0) > (a.s || 0))) a = c;
+      }
+      if (!a) return;
+      // the version line comes from about.php (the installed .plg); the
+      // modal does not wait on it
+      fetch(PREFIX + 'about.php?_=' + Date.now(), { credentials: 'same-origin' })
+        .then(function (r) { return r.json(); })
+        .then(function (j) { openWhatsNew(a, j && j.version); })
+        .catch(function () { openWhatsNew(a, ''); });
+    }
+    function whatsNewDate(v) {
+      var m = /^(\d{4})\.(\d{2})\.(\d{2})/.exec(v || '');
+      return m ? MONTHS[+m[2] - 1] + ' ' + (+m[3]) + ', ' + m[1] : '';
+    }
+    function openWhatsNew(a, version) {
+      if (document.querySelector('.asga-wn')) return;
+      // one stop per design; the medal designs carry a corner label choice
+      var themes = CT_STYLES.slice(1), at = 0, saved = ctSplit(savedTheme), corner = saved[1] || 'a';
+      for (var t = 0; t < themes.length; t++) if (themes[t][0] === saved[0]) at = t;
+      // the corner buttons pick a medal's corner; any other design keeps
+      // the status label place saved for it
+      var lbl0 = ctHasCorner(saved[0]) ? '' : saved[1];
+      var curKey = function () { var st = themes[at][0]; return ctJoin(st, ctHasCorner(st) ? corner : lbl0); };
+      // the stage holds one card per design (medals in both corners), so a
+      // design whose label is moved to a corner previews with its own label
+      var cardKey = function () { var st = themes[at][0]; return ctHasCorner(st) ? curKey() : st; };
+
+      var ov = document.createElement('div');
+      ov.className = 'asga-modal-ov';
+      var modal = document.createElement('div');
+      modal.className = 'asga-modal asga-wn';
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      modal.setAttribute('aria-labelledby', 'asga-wn-title');
+
+      var header = document.createElement('div');
+      header.className = 'asga-drawer-header';
+      var title = document.createElement('h2');
+      title.id = 'asga-wn-title';
+      title.className = 'asga-drawer-title';
+      title.textContent = "What's new";
+      header.appendChild(title);
+      if (version) {
+        var ver = document.createElement('span');
+        ver.className = 'asga-wn-ver';
+        ver.innerHTML = 'Version <b></b>';
+        ver.querySelector('b').textContent = version;
+        var d = whatsNewDate(version);
+        if (d) ver.appendChild(document.createTextNode(' · ' + d));
+        header.appendChild(ver);
+      }
+      var xWrap = document.createElement('div');
+      xWrap.className = 'asga-drawer-actions';
+      var xBtn = document.createElement('button');
+      xBtn.type = 'button';
+      xBtn.className = 'asga-drawer-close';
+      xBtn.title = 'Close';
+      xBtn.setAttribute('aria-label', 'Close');
+      xBtn.textContent = '✕';
+      xWrap.appendChild(xBtn);
+      header.appendChild(xWrap);
+      modal.appendChild(header);
+
+      var body = document.createElement('div');
+      body.className = 'asga-wn-body';
+      var lead = document.createElement('p');
+      lead.className = 'asga-wn-lead';
+      lead.textContent = 'App cards now come in ' + themes.length + ' themes. Have a look, and keep the one you like.';
+      body.appendChild(lead);
+      var name = document.createElement('div');
+      name.className = 'asga-wn-name';
+      name.setAttribute('aria-live', 'polite');
+      body.appendChild(name);
+      // Corner label: shown for the medal designs, kept in the layout (only
+      // hidden) for the rest so the card below never moves
+      var cornerSw = document.createElement('div');
+      cornerSw.className = 'asga-wn-corner';
+      cornerSw.setAttribute('role', 'group');
+      cornerSw.setAttribute('aria-label', 'Corner label');
+      var cornerBtns = CT_CORNERS.map(function (c) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = c[1];
+        b.addEventListener('click', function () { corner = c[0]; go(at); });
+        cornerSw.appendChild(b);
+        return b;
+      });
+      body.appendChild(cornerSw);
+
+      var row = document.createElement('div');
+      row.className = 'asga-wn-row';
+      var prev = document.createElement('button');
+      prev.type = 'button'; prev.className = 'asga-wn-arrow'; prev.textContent = '‹';
+      prev.setAttribute('aria-label', 'Previous theme');
+      var next = document.createElement('button');
+      next.type = 'button'; next.className = 'asga-wn-arrow'; next.textContent = '›';
+      next.setAttribute('aria-label', 'Next theme');
+      // Every card is built up front and stacked in one grid cell, so the
+      // stage is the tallest card's height and nothing moves between themes.
+      // Each sits in a one-card grid of its own: a themed card lays out on
+      // its grid's subgrid and takes its accent from that grid.
+      var stage = document.createElement('div');
+      stage.className = 'asga-wn-stage';
+      stage.setAttribute('aria-hidden', 'true');
+      var cards = {};
+      CARD_THEMES.slice(1).forEach(function (th) {
+        var g = document.createElement('div');
+        g.className = 'asga-grid asga-grid-ct asga-wn-card';
+        ctMarkGrid(g);
+        g.appendChild(makeThemedTile(a, th[0]));
+        stage.appendChild(g);
+        cards[th[0]] = g;
+      });
+      row.appendChild(prev); row.appendChild(stage); row.appendChild(next);
+      body.appendChild(row);
+      var dots = document.createElement('div');
+      dots.className = 'asga-wn-dots';
+      var dotEls = themes.map(function (th, j) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.setAttribute('aria-label', th[1]);
+        b.addEventListener('click', function () { go(j); });
+        dots.appendChild(b);
+        return b;
+      });
+      body.appendChild(dots);
+      modal.appendChild(body);
+
+      var foot = document.createElement('div');
+      foot.className = 'asga-modal-actions asga-wn-foot';
+      var hint = document.createElement('span');
+      hint.className = 'asga-wn-hint';
+      hint.innerHTML = '<span class="asga-wn-gear">' + document.getElementById('asga-settings').innerHTML + '</span>';
+      hint.appendChild(document.createTextNode('Try it out any time by clicking the settings icon on the right.'));
+      var useBtn = document.createElement('button');
+      useBtn.type = 'button';
+      useBtn.className = 'asga-modal-btn asga-modal-cancel asga-wn-use';
+      var okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'asga-modal-btn asga-modal-ok';
+      okBtn.textContent = 'OK';
+      foot.appendChild(hint); foot.appendChild(useBtn); foot.appendChild(okBtn);
+      modal.appendChild(foot);
+      ov.appendChild(modal);
+
+      var busy = false;
+      function paintUse() {
+        var inUse = curKey() === savedTheme;
+        useBtn.textContent = busy ? 'Saving…' : inUse ? 'In use' : 'Use this theme';
+        useBtn.disabled = busy || inUse;
+      }
+      function go(j) {
+        at = (j + themes.length) % themes.length;
+        var k = cardKey();
+        Object.keys(cards).forEach(function (n) { cards[n].classList.toggle('asga-wn-on', n === k); });
+        cornerSw.classList.toggle('asga-wn-corner-off', !ctHasCorner(themes[at][0]));
+        cornerBtns.forEach(function (b, n) {
+          var on = CT_CORNERS[n][0] === corner;
+          b.classList.toggle('asga-wn-corner-on', on);
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        dotEls.forEach(function (b, n) { b.classList.toggle('asga-wn-dot-on', n === at); b.setAttribute('aria-current', n === at ? 'true' : 'false'); });
+        name.textContent = themes[at][1];
+        paintUse();
+      }
+      prev.addEventListener('click', function () { go(at - 1); });
+      next.addEventListener('click', function () { go(at + 1); });
+      // Saves the card theme alone (settings.php keeps every field it is not
+      // sent), then repaints the grid in it, the way the settings Apply does.
+      useBtn.addEventListener('click', function () {
+        var key = curKey();
+        busy = true; paintUse();
+        var params = new URLSearchParams();
+        params.set('CARD_THEME', key);
+        postSettingsForm(params, function (j) {
+          busy = false;
+          if (!j || !j.saved) { paintUse(); useBtn.textContent = 'Could not save. Try again.'; return; }
+          savedTheme = cardTheme = j.cardTheme != null ? ctThemeOr(j.cardTheme) : key;
+          ctMarkAll();
+          render();
+          fitColumns();
+          fitTitles();
+          paintUse();
+        });
+      });
+      var close = function () {
+        try { localStorage.setItem('asga_whatsnew', WHATS_NEW_ID); } catch (e) {}
+        ov.remove();
+        document.removeEventListener('keydown', key, true);
+      };
+      var key = function (ev) {
+        if (ev.key === 'Escape') close();
+        else if (ev.key === 'ArrowLeft') go(at - 1);
+        else if (ev.key === 'ArrowRight') go(at + 1);
+      };
+      okBtn.addEventListener('click', close);
+      xBtn.addEventListener('click', close);
+      ov.addEventListener('click', function (ev) { if (ev.target === ov) close(); });
+      document.addEventListener('keydown', key, true);
+      go(at);
+      document.body.appendChild(ov);
+      ctFit(stage);
+      try { okBtn.focus({ preventScroll: true }); } catch (e) { okBtn.focus(); }
+    }
+
     function markReady() {
       document.documentElement.classList.add('asga-ready');
     }
@@ -5256,6 +6535,7 @@
         attachUI();
         render();
         markReady();
+        showWhatsNew();
         // CA fills its category menu (and un-dims the menu) only after its feed
         // check returns, seconds after our grid is up. The list comes from a file
         // CA already has on disk, so ask for it now; CA's own call later just

@@ -25,8 +25,9 @@ const RUN_CAP    = 240;          // seconds a page scan may take before we answe
 $base    = '/usr/local/emhttp/plugins/modern.appstore';
 $fetcher = $base . '/fetch_stars.php';
 $caCache = '/tmp/community.applications/tempFiles/templates_new.json';
-$cfg     = @parse_ini_file('/boot/config/plugins/modern.appstore/modern.appstore.cfg') ?: [];
-$dataDir = rtrim(trim($cfg['DATA_DIR'] ?? '') ?: '/boot/config/plugins/modern.appstore', '/');
+require_once __DIR__ . '/config.php';
+$cfg     = @parse_ini_file(GAS_FLASH_DIR . '/modern.appstore.cfg') ?: [];
+$dataDir = gas_data_dir($cfg);
 
 $raw = file_get_contents('php://input');
 $req = json_decode($raw ?: '[]', true);

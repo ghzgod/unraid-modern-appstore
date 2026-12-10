@@ -15,6 +15,11 @@
  *
  * Output: { "generated": <ts>, "feedReady": <bool>, "docker": {...}, "defaultSort": <string>,
  *           "cardsPerRow": <int>,
+ *           "cardTheme": <string>,    one of classic|A1|B1a|B1b|B2a|B2b|C1|D1|E, the non-medal ones
+ *                                     optionally ending a (shaded corner label) or b (corner tab) (default classic)
+ *           "cardAccent": <string>,   "system" or a 6-digit lowercase hex without "#"
+*           "cardMotion": <bool>,     false when the card themes' hover effects are switched off
+*           "cardNames": <string>,    theme|author|upper|title|lower, how app names are cased
  *           "hideIncompatible": <bool>,
  *           "historyDays": <int>,
  *           "apps": [ { p,n,sn,ic,fa,xc,ct,s,dl,fs,fx,fk,lu,lk,ca,sx,rn,mi,t1,t7,t30,t365,rd,dt,td,tc,of,bt,pv,rm } ] }
@@ -54,7 +59,7 @@
  */
 header('Content-Type: application/json');
 
-$dataDir = '/boot/config/plugins/modern.appstore';
+require_once __DIR__ . '/config.php';
 $caTmp   = '/tmp/community.applications/tempFiles';
 // Same tempFiles directory as templates_new.json above, one repo per
 // maintainer rather than one row per app; see repo_meta() for what it holds
@@ -78,17 +83,27 @@ if (isset($_GET['stamp'])) {
 // list: the grid checks the value against its own SORT_OPTS and falls back
 // silently for anything it doesn't recognise, so a second copy of that
 // whitelist here would just be a thing that goes stale.
-$gas_cfg = '/boot/config/plugins/modern.appstore/modern.appstore.cfg';
+$gas_cfg = GAS_FLASH_DIR . '/modern.appstore.cfg';
 $cfg = is_file($gas_cfg) ? @parse_ini_file($gas_cfg) : [];
+$dataDir = gas_data_dir(is_array($cfg) ? $cfg : []);
 $defaultSort = preg_replace('/[^a-z0-9_]/', '', strtolower((string)($cfg['DEFAULT_SORT'] ?? '')));
 $defaultSort = substr($defaultSort, 0, 20);
 
 // Same loose sanitising as $defaultSort above: no shared whitelist function,
 // just enough of a bound (an int from 2 to 6) that a hand-edited config
 // cannot hand the grid a column count it cannot lay out.
-$cardsPerRow = (int)($cfg['CARDS_PER_ROW'] ?? 3);
-$cardsPerRow = ($cardsPerRow >= 2 && $cardsPerRow <= 6) ? $cardsPerRow : 3;
+$cardsPerRow = (int)($cfg['CARDS_PER_ROW'] ?? 5);
+$cardsPerRow = ($cardsPerRow >= 2 && $cardsPerRow <= 8) ? $cardsPerRow : 5;
 $hideIncompatible = (($cfg['HIDE_INCOMPATIBLE'] ?? 'no') === 'yes');
+// Whitelisted here (not just charset-cleaned) because the theme name becomes a
+// CSS class and the accent a CSS colour on the client; config.php holds the
+// same two lists for the writers.
+$cardTheme = (string)($cfg['CARD_THEME'] ?? 'classic');
+$cardTheme = gas_card_theme($cardTheme);
+$cardAccent = strtolower(trim((string)($cfg['CARD_ACCENT'] ?? 'system')));
+if (!preg_match('/^[0-9a-f]{6}$/', $cardAccent)) $cardAccent = 'system';
+$cardMotion = (($cfg['CARD_MOTION'] ?? 'on') !== 'off');
+$cardNames  = in_array($cfg['CARD_NAMES'] ?? '', ['theme', 'author', 'upper', 'title', 'lower'], true) ? $cfg['CARD_NAMES'] : 'theme';
 
 // Who the card names under an app, and it has to be the same person the
 // drawer names and the same person the picture beside it shows.
@@ -451,7 +466,7 @@ function send_body($gz) {
         echo gzdecode($gz);
     }
 }
-$cacheDir = '/tmp/modern.appstore';
+$cacheDir = GAS_RAM_DIR;
 $cacheKey = date('Y-m-d') . json_encode(docker_state());
 foreach (["$dataDir/apps.json", "$caTmp/templates_new.json", $repoList, "$dataDir/stars.db",
           "$dataDir/stars.db-wal", "$dataDir/status.json", $gas_cfg, __FILE__] as $f) {
@@ -728,6 +743,7 @@ $body = json_encode(
     ['generated' => time(), 'count' => count($out), 'historyDays' => $historyDays,
      'feedReady' => $feedReady, 'docker' => docker_state(), 'defaultSort' => $defaultSort,
      'cardsPerRow' => $cardsPerRow,
+     'cardTheme' => $cardTheme, 'cardAccent' => $cardAccent, 'cardMotion' => $cardMotion, 'cardNames' => $cardNames,
      'hideIncompatible' => $hideIncompatible,
      // when CA last synced its feed (the store's own check for new and updated
      // apps) and when the last star scan ran, for the toolbar's Updated stamp

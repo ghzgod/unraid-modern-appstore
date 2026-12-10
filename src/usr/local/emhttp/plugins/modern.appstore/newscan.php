@@ -12,11 +12,11 @@ header('Content-Type: application/json');
 const THROTTLE = 180;   // at most one on-demand check every 3 minutes
 $base = '/usr/local/emhttp/plugins/modern.appstore';
 $php  = $base . '/fetch_stars.php';
-$cfg  = @parse_ini_file('/boot/config/plugins/modern.appstore/modern.appstore.cfg') ?: [];
-$dataDir = trim($cfg['DATA_DIR'] ?? '') ?: '/boot/config/plugins/modern.appstore';
 
 $now = time();
-$f = $dataDir . '/last_newscan.json';
+// A throttle stamp, rebuilt on its own: it lives in RAM, never on the flash drive.
+require_once __DIR__ . '/config.php';
+$f = gas_ram_dir() . '/last_newscan.json';
 $last = (int)(@json_decode(@file_get_contents($f), true)['ts'] ?? 0);
 if ($now - $last < THROTTLE) { echo json_encode(['started' => false, 'throttled' => true]); exit; }
 if (trim(@shell_exec("pgrep -f 'fetch_stars\\.php' 2>/dev/null") ?? '') !== '') { echo json_encode(['started' => false, 'running' => true]); exit; }

@@ -5,7 +5,8 @@
  */
 header('Content-Type: application/json');
 
-$base = '/usr/local/emhttp/plugins/modern.appstore';
+require_once __DIR__ . '/config.php';
+$base = gas_ram_dir();
 @exec("pkill -f 'fetch_stars\\.php' 2>/dev/null");
 
 $p = @json_decode(@file_get_contents($base . '/progress.json'), true) ?: [];

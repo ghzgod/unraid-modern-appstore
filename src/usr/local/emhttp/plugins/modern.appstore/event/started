@@ -1,0 +1,80 @@
+#!/bin/bash
+# Runs on array start (Unraid calls event/started once /mnt is mounted).
+#
+# Storage layout: settings and the cron file stay on the flash drive; history
+# that is costly to rebuild lives in DATA_DIR (default
+# /mnt/user/appdata/modern.appstore); caches, locks and stamps live in
+# /tmp/modern.appstore. This script moves anything an older version left on the
+# flash into DATA_DIR, then restores the served copies. Safe to run repeatedly.
+# It never creates a directory under /mnt unless that mount is really mounted.
+
+PLUGIN=modern.appstore
+FLASH="/boot/config/plugins/$PLUGIN"
+CFG="$FLASH/$PLUGIN.cfg"
+WEB="/usr/local/emhttp/plugins/$PLUGIN"
+DEFAULT="/mnt/user/appdata/$PLUGIN"
+
+log() { logger -t "$PLUGIN" "$*"; }
+
+# a. Resolve DATA_DIR the same way config.php does: empty or on the flash
+# drive means the appdata default.
+DATA_DIR=""
+if [ -f "$CFG" ]; then
+  DATA_DIR=$(sed -n 's/^DATA_DIR="\(.*\)"[[:space:]]*$/\1/p' "$CFG" | head -n 1)
+fi
+DATA_DIR="${DATA_DIR%/}"
+CFG_DIR="$DATA_DIR"
+case "$DATA_DIR" in
+  ""|/boot|/boot/*) DATA_DIR="$DEFAULT" ;;
+esac
+
+# b. Only proceed when the target's /mnt/<x> is a real mountpoint.
+case "$DATA_DIR" in
+  /mnt/*)
+    top="/mnt/$(echo "${DATA_DIR#/mnt/}" | cut -d/ -f1)"
+    if ! awk -v m="$top" '$2 == m { f = 1 } END { exit !f }' /proc/mounts; then
+      log "$top is not mounted, skipping"
+      exit 0
+    fi
+    ;;
+esac
+
+# c. One-time migration of persistent files off the flash drive. Skipped while a
+# scan is writing the database, since a copy taken mid-write is not consistent;
+# the next array start or plugin update retries it.
+if [ -f "$FLASH/stars.db" ] && [ ! -f "$DATA_DIR/stars.db" ] && pgrep -f 'fetch_stars\.php' >/dev/null; then
+  log "a scan is running, migration deferred"
+elif [ -f "$FLASH/stars.db" ] && [ ! -f "$DATA_DIR/stars.db" ]; then
+  mkdir -p "$DATA_DIR" || { log "cannot create $DATA_DIR"; exit 0; }
+  files=()
+  for f in "$FLASH"/stars.db* "$FLASH"/catalog_*.json.gz \
+           "$FLASH/addeddate.json" "$FLASH/cdn_links.json" "$FLASH/status.json" \
+           "$FLASH/apps.json" "$FLASH/stars.json"; do
+    [ -f "$f" ] && files+=("$f")
+  done
+  ok=1
+  for f in "${files[@]}"; do
+    cp -a "$f" "$DATA_DIR/" && cmp -s "$f" "$DATA_DIR/$(basename "$f")" || ok=0
+  done
+  if [ "$ok" = 1 ]; then
+    rm -f "${files[@]}"
+    log "moved ${#files[@]} files from the flash drive to $DATA_DIR"
+  else
+    log "error: copy to $DATA_DIR failed verification, flash files left in place"
+  fi
+fi
+
+# Point the cfg at the default when it names nothing or a flash path.
+if [ -f "$CFG" ] && [ "$CFG_DIR" != "$DATA_DIR" ]; then
+  sed -i "s|^DATA_DIR=.*|DATA_DIR=\"$DATA_DIR\"|" "$CFG"
+fi
+
+# Caches that used to be written to the flash drive are rebuilt in RAM now.
+rm -f "$FLASH"/icontone*.json "$FLASH/latest.json" "$FLASH/last_newscan.json" \
+      "$FLASH/last_manual.json" "$FLASH/fetch.lock" "$FLASH"/*.tmp
+
+# d. Nothing is written into the plugin's own folder at runtime any more: the
+# catalog and status live in the data dir, scan progress in /tmp. Remove the
+# copies older versions kept here.
+rm -f "$WEB/stars.json" "$WEB/apps.json" "$WEB/status.json" "$WEB/progress.json"
+exit 0

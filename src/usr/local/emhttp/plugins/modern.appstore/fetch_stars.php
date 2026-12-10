@@ -22,8 +22,8 @@
  * gain since this install began recording.
  * created_at is recorded too, so the grid can rank by lifetime growth rate.
  *
- * Persistent data (DB + JSON) lives in a configurable appdata dir on the cache
- * SSD so it survives reboots; served copies go to the tmpfs webroot. curl_multi
+ * Persistent data (DB + JSON) lives in a configurable appdata dir (default
+ * /mnt/user/appdata/modern.appstore), never on the flash drive; served copies go to the tmpfs webroot. curl_multi
  * keep-alive for speed; a flock guarantees one scan at a time.
  *
  * NEVER writes to any CA-owned path. NEVER logs the token. Requests carry a
@@ -36,13 +36,15 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 F
 const PLUGIN = 'modern.appstore';
 const NOTIFY_BIN = '/usr/local/emhttp/webGui/scripts/notify';
 
-$cfgPath = '/boot/config/plugins/' . PLUGIN . '/' . PLUGIN . '.cfg';
+require_once __DIR__ . '/config.php';
+
+$cfgPath = GAS_FLASH_DIR . '/' . PLUGIN . '.cfg';
 
 $defaults = [
     'cfg'         => $cfgPath,
     'data-dir'    => '',   // resolved below (cfg DATA_DIR or appdata default)
     'db'          => '',
-    'out-dir'     => '/usr/local/emhttp/plugins/' . PLUGIN,
+    'out-dir'     => GAS_RAM_DIR,   // progress.json only: RAM, rebuilt each scan
     'ca-cache'    => '/tmp/community.applications/tempFiles/templates_new.json',
     'limit'       => '0',
     'concurrency' => '8',
@@ -75,17 +77,20 @@ $trendsOnly  = ((int)$opt['trends-only'] === 1);   // recompute trends from hist
 // ---- read cfg early (TOKEN + DATA_DIR) -------------------------------------
 $cfg = is_file($opt['cfg']) ? @parse_ini_file($opt['cfg']) : [];
 $token = trim($cfg['TOKEN'] ?? '');
-$cfgDataDir = trim($cfg['DATA_DIR'] ?? '');
 // on unless the cfg says otherwise: an absent key is every install made
 // before this setting existed, and those should keep getting notified
 $notifyEnabled = (($cfg['NOTIFICATIONS'] ?? '') !== 'disabled');
 
-$appdataDefault = '/boot/config/plugins/modern.appstore';
-$dataDir = $opt['data-dir'] !== '' ? $opt['data-dir'] : ($cfgDataDir !== '' ? $cfgDataDir : $appdataDefault);
-$dataDir = rtrim($dataDir, '/');
+$dataDir = $opt['data-dir'] !== '' ? rtrim($opt['data-dir'], '/') : gas_data_dir($cfg);
 $db_path = $opt['db'] !== '' ? $opt['db'] : ($dataDir . '/stars.db');
 $outDir  = rtrim($opt['out-dir'], '/');
-@mkdir($dataDir, 0755, true);
+@mkdir($outDir, 0755, true);
+// Never create a data dir under an unmounted /mnt (array stopped): that would
+// hide the shares. Skip the scan until the array is up.
+if (!gas_data_ready($dataDir)) {
+    fwrite(STDERR, "data dir not available (array stopped?)\n");
+    exit(0);
+}
 
 $status = [
     'ran_at' => time(), 'repos_total' => 0, 'ok' => 0, 'not_modified' => 0,
@@ -101,19 +106,16 @@ $status = [
 // condition notifies only on the run where it turns newly true, stays silent
 // for as long as it remains true, and is free to notify again if it clears
 // and later comes back. A resolved condition is never announced; that
-// direction is not worth a notification. Read $dataDir first, since that is
-// the durable copy on the appdata SSD; $outDir's tmpfs copy is only a
-// fallback for the very first run, before $dataDir has ever been written. A
-// missing or corrupt previous file just yields an empty ledger, not an error.
+// direction is not worth a notification. The previous run's status.json in
+// $dataDir is the ledger; a missing or corrupt one just yields an empty
+// ledger, not an error.
 $prevStatusPath = $dataDir . '/status.json';
-if (!is_file($prevStatusPath)) $prevStatusPath = $outDir . '/status.json';
 $prevStatus = @json_decode((string)@file_get_contents($prevStatusPath), true);
 $status['notified'] = (is_array($prevStatus) && is_array($prevStatus['notified'] ?? null))
     ? $prevStatus['notified'] : [];
 
-function write_status(array $status, string $outDir, string $dataDir): void {
+function write_status(array $status, string $dataDir): void {
     $json = json_encode($status, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES);
-    @file_put_contents($outDir . '/status.json', $json);
     @file_put_contents($dataDir . '/status.json', $json);
 }
 function write_progress(string $outDir, bool $running, int $done, int $total, array $status, string $phase = 'stars'): void {
@@ -159,13 +161,15 @@ function notify_unraid(string $subject, string $description, string $severity, b
 }
 
 // ---- single-instance lock --------------------------------------------------
-$lockFh = @fopen($dataDir . '/fetch.lock', 'c');
+// Lock and cooldown stamp live in RAM, never on the flash drive.
+$ramDir = gas_ram_dir();
+$lockFh = @fopen($ramDir . '/fetch.lock', 'c');
 if ($lockFh && !flock($lockFh, LOCK_EX | LOCK_NB)) {
     fwrite(STDERR, "fetch_stars: another scan is already running; exiting.\n");
     exit(0);
 }
 if ((int)$opt['manual'] === 1) {
-    @file_put_contents($dataDir . '/last_manual.json', json_encode(['ts' => time()]));
+    @file_put_contents($ramDir . '/last_manual.json', json_encode(['ts' => time()]));
 }
 
 // ---- rolling archives of CA's catalog --------------------------------------
@@ -173,8 +177,8 @@ if ((int)$opt['manual'] === 1) {
 // plugin's data directory: one never older than a week, one than a month, one
 // than a year. Each is a gzip of CA's templates_new.json exactly as CA wrote it.
 //
-// That data directory lives on the Unraid flash, which is a USB stick, so this
-// is written as seldom as it can be. The due check is a filemtime comparison
+// That data directory is on the array's appdata share, so this is written as
+// seldom as it needs to be. The due check is a filemtime comparison
 // that opens nothing; the 27 MB catalog is only read once a window has actually
 // elapsed; it is gzipped (5.5 MB, measured) before it lands; and when two windows
 // come due in the same run the bytes are compressed once and reused. Steady
@@ -244,7 +248,7 @@ if ($token === '' && !$trendsOnly) {
         );
         $status['notified']['no_token'] = time();
     }
-    write_status($status, $outDir, $dataDir);
+    write_status($status, $dataDir);
     write_progress($outDir, false, 0, 0, $status);
     fwrite(STDERR, "fetch_stars: no token; aborting.\n");
     exit(0);
@@ -257,14 +261,14 @@ if ($token === '' && !$trendsOnly) {
 }
 if (!is_file($opt['ca-cache'])) {
     $status['errors'][] = 'CA catalog cache not found at ' . $opt['ca-cache'];
-    write_status($status, $outDir, $dataDir);
+    write_status($status, $dataDir);
     write_progress($outDir, false, 0, 0, $status);
     exit(0);
 }
 $apps = @unserialize(file_get_contents($opt['ca-cache']));   // read-only
 if (!is_array($apps)) {
     $status['errors'][] = 'Failed to unserialize CA catalog cache.';
-    write_status($status, $outDir, $dataDir);
+    write_status($status, $dataDir);
     write_progress($outDir, false, 0, 0, $status);
     exit(0);
 }
@@ -440,13 +444,13 @@ $status['repos_total'] = count($repoMeta);
 // ---- SQLite ----------------------------------------------------------------
 if (!class_exists('SQLite3')) {
     $status['errors'][] = 'SQLite3 extension unavailable.';
-    write_status($status, $outDir, $dataDir);
+    write_status($status, $dataDir);
     exit(1);
 }
 try { $db = new SQLite3($db_path); $db->busyTimeout(8000); }
 catch (Throwable $e) {
     $status['errors'][] = 'SQLite open failed: ' . $e->getMessage();
-    write_status($status, $outDir, $dataDir);
+    write_status($status, $dataDir);
     exit(1);
 }
 $db->exec('CREATE TABLE IF NOT EXISTS repos (
@@ -738,12 +742,10 @@ foreach ($apps as $idx => $app) {
 
 $starsJson = json_encode(['generated' => $now, 'byId' => $byId, 'byName' => $byName, 'byRepo' => $byRepo, 'byPath' => $byPath], JSON_UNESCAPED_SLASHES);
 $appsJson  = json_encode(['generated' => $now, 'apps' => $catalog], JSON_UNESCAPED_SLASHES);
-foreach ([$outDir, $dataDir] as $d) {
-    @file_put_contents($d . '/stars.json', $starsJson);
-    @file_put_contents($d . '/apps.json', $appsJson);
-}
+@file_put_contents($dataDir . '/stars.json', $starsJson);
+@file_put_contents($dataDir . '/apps.json', $appsJson);
 
-write_status($status, $outDir, $dataDir);
+write_status($status, $dataDir);
 write_progress($outDir, false, $scanned, $total, $status);
 
 fwrite(STDERR, sprintf("fetch_stars: repos=%d ok=%d notmod=%d missing=%d rate=%s errors=%d apps=%d\n",

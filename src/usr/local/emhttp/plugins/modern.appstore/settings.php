@@ -45,6 +45,10 @@ function gas_settings_response($cfg, $extra = []) {
         'dataDir'       => $cfg['datadir'],
         'cardsPerRow'   => $cfg['cardsperrow'],
         'hideIncompatible' => ($cfg['hideincompatible'] === 'yes'),
+        'cardTheme'     => $cfg['cardtheme'],
+        'cardAccent'    => $cfg['cardaccent'],
+        'cardMotion'    => ($cfg['cardmotion'] !== 'off'),
+        'cardNames'     => $cfg['cardnames'],
     ], $extra);
 }
 
@@ -76,6 +80,10 @@ if ($method === 'POST') {
     $defaultsort   = $_POST['DEFAULT_SORT'] ?? $current['defaultsort'];
     $cardsperrow   = $_POST['CARDS_PER_ROW'] ?? $current['cardsperrow'];
     $hideincompatible = $_POST['HIDE_INCOMPATIBLE'] ?? $current['hideincompatible'];
+    $cardtheme     = $_POST['CARD_THEME'] ?? $current['cardtheme'];
+    $cardaccent    = $_POST['CARD_ACCENT'] ?? $current['cardaccent'];
+    $cardmotion    = $_POST['CARD_MOTION'] ?? $current['cardmotion'];
+    $cardnames     = $_POST['CARD_NAMES'] ?? $current['cardnames'];
 
     // TOKEN is the subtle one. The panel's password field always renders
     // blank, since a browser should never echo a saved secret back into a
@@ -91,7 +99,7 @@ if ($method === 'POST') {
         $token = $current['token'];
     }
 
-    gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defaultsort, $cardsperrow, $hideincompatible);
+    gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defaultsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames);
     gas_write_cron($gas_cron, $scandays);
 
     echo json_encode(gas_settings_response(gas_read_cfg($gas_cfg), ['saved' => true]));

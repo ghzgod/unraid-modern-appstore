@@ -25,9 +25,13 @@ if ($_POST) {
         $datadir       = $_POST['DATA_DIR'] ?? '';
         $scandays      = $_POST['SCAN_DAYS'] ?? '1';
         $defsort       = $_POST['DEFAULT_SORT'] ?? 'new';
-        $cardsperrow   = $_POST['CARDS_PER_ROW'] ?? '3';
+        $cardsperrow   = $_POST['CARDS_PER_ROW'] ?? '5';
         $hideincompatible = $_POST['HIDE_INCOMPATIBLE'] ?? 'no';
-        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible);
+        $cardtheme     = $_POST['CARD_THEME'] ?? 'classic';
+        $cardaccent    = $_POST['CARD_ACCENT'] ?? 'system';
+        $cardmotion    = $_POST['CARD_MOTION'] ?? 'on';
+        $cardnames     = $_POST['CARD_NAMES'] ?? 'theme';
+        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames);
         gas_write_cron($gas_cron, $scandays);
         $gas_msg = "Settings saved.";
         if (trim($token) === '') {
@@ -49,8 +53,17 @@ $scandays      = $cfg['scandays'];
 $defsort       = $cfg['defaultsort'];
 $cardsperrow   = $cfg['cardsperrow'];
 $hideincompatible = $cfg['hideincompatible'];
+$cardtheme     = $cfg['cardtheme'];
+// the picker shows the design and where its status label sits: its own
+// place (''), a shaded corner (a) or a corner tab (b)
+$themestyle    = preg_match('/^(classic|A1|B1|B2|C1|D1|E)([ab])$/', $cardtheme, $tm) ? $tm[1] : $cardtheme;
+$themecorner   = $tm[2] ?? '';
+$cardaccent    = $cfg['cardaccent'];
+$accentcustom  = ($cardaccent !== 'system');
+$cardmotion    = $cfg['cardmotion'];
+$cardnames     = $cfg['cardnames'];
 
-$status = @json_decode(@file_get_contents("/usr/local/emhttp/plugins/modern.appstore/status.json"), true) ?: [];
+$status = @json_decode(@file_get_contents($cfg['datadir'] . '/status.json'), true) ?: [];
 ?>
 
 <div markdown="1">
@@ -101,7 +114,7 @@ _(Refresh GitHub Trending Data)_:
 
 > How often every app's GitHub star count is fetched. A daily scan runs at 4am; the 6 and 12 hour schedules run through the day. Repos that have not changed since the last scan answer "not modified", which GitHub does not count against the 5,000 an hour token limit, so frequent scans are cheap on the API.
 >
-> Each run rewrites the star database in the data folder, so if that folder is on the USB flash, a 6 or 12 hour schedule means more flash writes.
+> Each run rewrites the star database in the data folder, which is on the array and never on the USB flash, so any schedule is safe for the flash.
 >
 > This also sets the finest trending window that can hold data, because every trending order is the difference between two scans. On a three-day schedule **Most Stars Gained (past 24 hours)** compares a star count against itself and shows nothing at all; on a weekly one the daily and monthly windows both go flat. Leave this at **Every day** unless you have a reason not to.
 >
@@ -144,9 +157,81 @@ _(Cards per row)_:
     <?= mk_option($cardsperrow, "4", "4") ?>
     <?= mk_option($cardsperrow, "5", "5") ?>
     <?= mk_option($cardsperrow, "6", "6") ?>
+    <?= mk_option($cardsperrow, "7", "7") ?>
+    <?= mk_option($cardsperrow, "8", "8") ?>
   </select>
 
-> How many cards the Apps page lays across a row on a window wide enough to hold them. A narrower window shows as many as fit, never squeezing a card under 340px. Three is the default: every size on a card scales with its width, so more columns means smaller type.
+> How many cards the Apps page lays across a row. More cards per row makes each card smaller; the whole card scales down, so nothing gets cut off. A window too narrow for the count shows fewer, since a card never goes under 260px. Five is the default.
+
+_(Card theme)_:
+: <select id="gas-theme-style" size="1" onchange="gasThemeSync()">
+    <?= mk_option($themestyle, "classic", "Classic") ?>
+    <?= mk_option($themestyle, "A1", "Trading card") ?>
+    <?= mk_option($themestyle, "B1", "Medal ribbon") ?>
+    <?= mk_option($themestyle, "B2", "Medal citation") ?>
+    <?= mk_option($themestyle, "C1", "Movie poster") ?>
+    <?= mk_option($themestyle, "D1", "Game cartridge") ?>
+    <?= mk_option($themestyle, "E", "App Facts") ?>
+  </select>
+  <select id="gas-theme-corner" size="1" onchange="gasThemeSync()" title="Status label" aria-label="Status label">
+    <?= mk_option($themecorner, "", "Theme&rsquo;s own") ?>
+    <?= mk_option($themecorner, "a", "Shaded corner") ?>
+    <?= mk_option($themecorner, "b", "Corner tab") ?>
+  </select>
+  <input type="hidden" name="CARD_THEME" id="gas-theme-val" value="<?= htmlspecialchars($cardtheme) ?>">
+<script>
+// The status label picker adds a last letter to the saved key: a for a
+// shaded corner, b for a corner tab (Ea, C1b). A medal's own place is its
+// shaded corner, so a medal is always saved with one (B1a, B1b, B2a, B2b).
+function gasThemeSync() {
+  var style = document.getElementById('gas-theme-style').value;
+  var corner = document.getElementById('gas-theme-corner').value;
+  var medal = style === 'B1' || style === 'B2';
+  document.getElementById('gas-theme-val').value = style + (medal ? (corner || 'a') : corner);
+}
+</script>
+
+> How each app card in the Apps grid is drawn. Classic is the original card. The second picker sets where the New, Updated, Trending and Rising label sits: in the theme's own place, a shaded corner, or a corner tab.
+
+_(Card accent colour)_:
+: <select id="gas-accent-mode" size="1" onchange="gasAccentSync()">
+    <?= mk_option($accentcustom ? 'custom' : 'system', "system", "Unraid") ?>
+    <?= mk_option($accentcustom ? 'custom' : 'system', "custom", "Custom") ?>
+  </select>
+  <input type="color" id="gas-accent-pick" value="#<?= $accentcustom ? htmlspecialchars($cardaccent) : '3fa34d' ?>"<?= $accentcustom ? '' : ' style="display:none"' ?> onchange="gasAccentSync()">
+  <input type="hidden" name="CARD_ACCENT" id="gas-accent-val" value="<?= htmlspecialchars($cardaccent) ?>">
+<script>
+// One hidden field carries the saved value: "system", or the picker's hex
+// without the "#". The picker only shows while Custom is chosen.
+function gasAccentSync() {
+  var mode = document.getElementById('gas-accent-mode').value;
+  var pick = document.getElementById('gas-accent-pick');
+  pick.style.display = (mode === 'custom') ? '' : 'none';
+  document.getElementById('gas-accent-val').value =
+    (mode === 'custom') ? pick.value.replace('#', '').toLowerCase() : 'system';
+}
+</script>
+
+> The highlight colour used by the card themes. Unraid follows your Unraid theme's accent.
+
+_(Card animations)_:
+: <select name="CARD_MOTION" size="1">
+    <?= mk_option($cardmotion, "on", "On") ?>
+    <?= mk_option($cardmotion, "off", "Off") ?>
+  </select>
+
+> The card themes' hover effects: the lift, the medal spin, the shine and the scrolling title. Off keeps every card still.
+
+_(App name case)_:
+: <select name="CARD_NAMES" size="1">
+    <?= mk_option($cardnames, "theme", "Theme default") ?>
+    <?= mk_option($cardnames, "author", "As the author wrote it") ?>
+    <?= mk_option($cardnames, "upper", "ALL CAPS") ?>
+    <?= mk_option($cardnames, "title", "Title Case") ?>
+    <?= mk_option($cardnames, "lower", "lowercase") ?>
+  </select>
+
+> How app names show on the cards. Theme default keeps each theme's own style (the movie poster is all caps).
 
 _(Hide incompatible apps)_:
 : <select name="HIDE_INCOMPATIBLE" size="1">
@@ -159,7 +244,7 @@ _(Hide incompatible apps)_:
 _(Database directory)_:
 : <input type="text" name="DATA_DIR" value="<?= htmlspecialchars($datadir) ?>" style="width:520px;max-width:90%;" spellcheck="false">
 
-> Where the star database (stars.db) and the generated JSON files live. Defaults to this plugin's appdata folder on the cache pool so the data survives reboots. Change it only if you want the data stored elsewhere; the folder is created automatically.
+> Where the star database (stars.db) and the generated JSON files live. The default is /mnt/user/appdata/modern.appstore, so the data survives reboots. A path on the flash drive is not used; it is replaced by the default. Change it only if you want the data stored elsewhere; the folder is created automatically once the array is started.
 
 &nbsp;
 : <span class="buttons-spaced">
