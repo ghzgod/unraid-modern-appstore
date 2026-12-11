@@ -34,7 +34,7 @@
  * directions, so a backwards move self-corrects on the next check.
  *
  * READ-ONLY with respect to everything except its own cache file,
- * /boot/config/plugins/modern.appstore/latest.json. A failed fetch (network
+ * /tmp/modern.appstore/latest.json (RAM). A failed fetch (network
  * down, GitHub unreachable, rate limited) degrades to the installed version
  * with an empty latest and updateAvailable false rather than breaking the
  * response the toolbar and About panel are waiting on, and a failed cache
@@ -46,7 +46,8 @@ header('Content-Type: application/json');
 // A stock browser User-Agent, so nothing on the wire identifies the plugin or the server.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0';
 $plg         = '/boot/config/plugins/modern.appstore.plg';
-$cache_file  = '/boot/config/plugins/modern.appstore/latest.json';
+require_once __DIR__ . '/config.php';
+$cache_file  = gas_ram_dir() . '/latest.json';
 $remote_url  = 'https://raw.githubusercontent.com/ghzgod/unraid-modern-appstore/main/modern.appstore.plg';
 $range_bytes = 2048;
 $timeout_sec = 8;

@@ -18,9 +18,19 @@
  * grid scales each icon by this box so the gap between the artwork and the
  * plate's edge is the same on every card, whatever the file was drawn with.
  *
- * POST u=<JSON array of icon urls> (form-encoded, with the webGui's csrf_token) -> {"<icon url>": [<0-255 mean luminance>, <6-hex colour, or empty string>, <[x0,y0,x1,y1] in thousandths of the image, or null>]}
+ * POST u=<JSON array of icon urls> (form-encoded, with the webGui's csrf_token) -> {"<icon url>": [<0-255 mean luminance>, <6-hex colour, or empty string>, <[x0,y0,x1,y1] in thousandths of the image, or null>, <fit, see below>]}
  *
- * An icon that cannot be fetched or decoded answers [-1, '', null], which the
+ * fit is how to sit the logo in a circle: null (could not be measured, e.g. an
+ * SVG), or [kind, plateHex, scale, tx, ty]. kind is 'd' (a disc: the logo is
+ * its own circle), 't' (a tile with an even background), 'p' (a tile with a
+ * patterned one) or 'm' (a mark on a clear background). plateHex is the colour
+ * to paint the circular plate behind it, or '' for the client's own light
+ * plate. scale, tx and ty are the transform for the icon element, a square box
+ * the size of the circle showing the image with object-fit: contain:
+ * translate(tx%, ty%) scale(scale). tx and ty are already multiplied by scale,
+ * because translate runs before scale in that order.
+ *
+ * An icon that cannot be fetched or decoded answers [-1, '', null, null], which the
  * caller reads as "leave this tile alone" rather than asking again on every
  * render. A null box on its own means the artwork's edge could not be read
  * with confidence, and the icon is drawn exactly as it always was. The box
@@ -36,13 +46,17 @@
  */
 // A stock browser User-Agent, so nothing on the wire identifies the plugin or the server.
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0';
-$dataDir   = '/boot/config/plugins/modern.appstore';
+require_once __DIR__ . '/config.php';
+// A rebuildable cache: it lives in RAM, never on the flash drive.
+$dataDir   = gas_ram_dir();
 // New file each time the record's shape changes: the v5 cache's entries are
 // [lum, colour] pairs with no artwork box, and v6's null box means both "this
 // is a photograph and has no margin to trim" and "this is an SVG and could not
-// be rasterised", which are now two different answers.
-$cacheFile = $dataDir . '/icontone7.json';
-$appsFile  = __DIR__ . '/apps.json';
+// be rasterised", which are now two different answers. v8 adds the fourth element,
+// the circle fit, which v7 entries lack. v9 adds the fifth, the second colour
+// the medal ribbons are striped with.
+$cacheFile = $dataDir . '/icontone10.json';
+$appsFile  = gas_data_dir(@parse_ini_file(GAS_FLASH_DIR . '/modern.appstore.cfg') ?: []) . '/apps.json';
 
 /**
  * Whether the catalog actually names this icon.
@@ -147,7 +161,7 @@ if ($todo) {
         // is answered but not remembered, so the next request tries again
         if ($l[0] !== -1) $cache[$u] = $l;
     }
-    if (is_dir($dataDir) || @mkdir($dataDir, 0755, true)) {
+    if (is_dir($dataDir)) {
         $tmp = $cacheFile . '.tmp';
         if (@file_put_contents($tmp, json_encode($cache)) !== false) @rename($tmp, $cacheFile);
     }
@@ -191,10 +205,10 @@ function fetchTone(array $urls) {
 /**
  * Scales the image to 16x16 for luminance (unchanged from before) and to
  * 24x24 for colour, measures the artwork's own edges at up to 128px, and
- * answers all three together. Returns [-1, '', null] on failure.
+ * answers all three together. Returns [-1, '', null, null] on failure.
  */
 function toneOf($body) {
-    if (!$body || strlen($body) > 4194304) return [-1, '', null];
+    if (!$body || strlen($body) > 4194304) return [-1, '', null, null];
     // An SVG is text that opens with a tag; a raster opens with its magic
     // bytes. Searching the head for "<svg" instead matched a PNG that carried
     // an SVG inside its metadata chunk and read that as the whole icon.
@@ -202,9 +216,9 @@ function toneOf($body) {
     // An SVG's artwork cannot be measured here; the grid measures it in a
     // canvas instead, through the ?svg= passthrough above. 'svg' is the record
     // that tells it to.
-    if ($head !== '' && $head[0] === '<') { $t = svgTone($body); $t[2] = ($t[0] === -1) ? null : 'svg'; return $t; }
+    if ($head !== '' && $head[0] === '<') { $t = svgTone($body); $t[2] = ($t[0] === -1) ? null : 'svg'; $t[3] = null; $t[4] = ''; return $t; }
     $im = @imagecreatefromstring($body);
-    if (!$im) return [-1, '', null];
+    if (!$im) return [-1, '', null, null, ''];
     if (!imageistruecolor($im)) @imagepalettetotruecolor($im);
 
     $lumSrc = @imagescale($im, 16, 16);
@@ -225,12 +239,76 @@ function toneOf($body) {
     $colSrc = @imagescale($im, 48, 48);
     if (!$colSrc) $colSrc = $im;
     $colour = colourOf($colSrc);
+    $second = secondOf($colSrc, $colour);
     if ($colSrc !== $im) imagedestroy($colSrc);
 
     $box = inkBox($im);
+    $fit = fitOf($im);
 
     imagedestroy($im);
-    return [$lum, $colour, $box];
+    return [$lum, $colour, $box, $fit, $second];
+}
+
+/**
+ * The logo's second colour, for the stripe down a medal ribbon's middle: a
+ * second hue well away from the main one (60 degrees or more) when the logo
+ * has a real one, otherwise the shade that covers most of its grey pixels
+ * (a black plate, white marks, a grey body), or '' when it has neither, and
+ * the ribbon keeps its darker shade of the main colour.
+ */
+function secondOf($im, $mainHex) {
+    $main = -1; $mainBand = -1;
+    if ($mainHex !== '') {
+        $mr = hexdec(substr($mainHex, 0, 2)); $mg = hexdec(substr($mainHex, 2, 2)); $mb = hexdec(substr($mainHex, 4, 2));
+        $mx = max($mr, $mg, $mb); $mn = min($mr, $mg, $mb);
+        // a neutral main (neutralOf) has no hue to stand apart from; it owns
+        // its lightness band instead, and the second is looked for elsewhere
+        if (($mx - $mn) / 255 < 0.15) { $ml = ($mx + $mn) / 2; $mainBand = $ml < 85 ? 0 : ($ml < 170 ? 1 : 2); }
+        else $main = rgbToHsl($mr, $mg, $mb)[0];
+    }
+    $w = imagesx($im); $h = imagesy($im);
+    $hueW = array_fill(0, 24, 0.0); $hueR = $hueW; $hueG = $hueW; $hueB = $hueW;
+    $grey = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];   // dark, mid, light: n, r, g, b
+    $n = 0; $mainW = 0.0;
+    for ($y = 0; $y < $h; $y++) {
+        for ($x = 0; $x < $w; $x++) {
+            $p = imagecolorat($im, $x, $y);
+            if ((($p >> 24) & 0x7F) > 96) continue;
+            $n++;
+            $r = ($p >> 16) & 0xFF; $g = ($p >> 8) & 0xFF; $b = $p & 0xFF;
+            $max = max($r, $g, $b); $min = min($r, $g, $b);
+            $c = ($max - $min) / 255;
+            if ($c < 0.15) {
+                $l = ($max + $min) / 2;
+                $k = $l < 85 ? 0 : ($l < 170 ? 1 : 2);
+                $grey[$k][0]++; $grey[$k][1] += $r; $grey[$k][2] += $g; $grey[$k][3] += $b;
+                continue;
+            }
+            list($hue) = rgbToHsl($r, $g, $b);
+            $hue *= 360;
+            $wgt = $c * $c;
+            $dist = ($main < 0) ? 999 : abs($hue - $main * 360);
+            if ($dist > 180) $dist = 360 - $dist;
+            if ($dist < 60) { $mainW += $wgt; continue; }
+            $bin = ((int)floor($hue / 15)) % 24;
+            $hueW[$bin] += $wgt; $hueR[$bin] += $wgt * $r; $hueG[$bin] += $wgt * $g; $hueB[$bin] += $wgt * $b;
+        }
+    }
+    if (!$n) return '';
+    $best = 0;
+    for ($i = 1; $i < 24; $i++) if ($hueW[$i] > $hueW[$best]) $best = $i;
+    // The same floor colourOf uses: a few anti-aliased edge pixels are not a
+    // second colour, however little of the main hue there is to compare with.
+    if ($hueW[$best] >= 0.005 * $n && $hueW[$best] >= 0.3 * $mainW) {
+        $sw = $hueW[$best];
+        list($hh, $ss) = rgbToHsl($hueR[$best] / $sw, $hueG[$best] / $sw, $hueB[$best] / $sw);
+        list($nr, $ng, $nb) = hslToRgb($hh, max($ss, 0.5), 0.5);
+        return sprintf('%02x%02x%02x', $nr, $ng, $nb);
+    }
+    $k = -1;
+    for ($i = 0; $i < 3; $i++) if ($i !== $mainBand && ($k < 0 || $grey[$i][0] > $grey[$k][0])) $k = $i;
+    if ($grey[$k][0] < 0.04 * $n) return '';
+    return sprintf('%02x%02x%02x', (int)round($grey[$k][1] / $grey[$k][0]), (int)round($grey[$k][2] / $grey[$k][0]), (int)round($grey[$k][3] / $grey[$k][0]));
 }
 
 /**
@@ -366,10 +444,43 @@ function svgTone($body) {
         if ($votes[$k] > $bestW) { $bestW = $votes[$k]; $best = $c; }
     }
     $lum = (int)round($lum / count($rgbs));
-    if ($bestW < 0.02) return [$lum, ''];
+    if ($bestW < 0.02) {
+        // no hue in the drawing: its colour is the fill it uses most
+        $count = [];
+        foreach ($rgbs as $c) { $k = implode(',', $c); $count[$k] = ($count[$k] ?? 0) + 1; }
+        arsort($count);
+        $top = explode(',', array_key_first($count));
+        return [$lum, sprintf('%02x%02x%02x', $top[0], $top[1], $top[2])];
+    }
     list($hh, $ss, $ll) = rgbToHsl($best[0], $best[1], $best[2]);
     list($nr, $ng, $nb) = hslToRgb($hh, max($ss, 0.6), 0.55);
     return [$lum, sprintf('%02x%02x%02x', $nr, $ng, $nb)];
+}
+
+/**
+ * The colour of a logo with no hue in it: the mean of whichever of three
+ * neutral bands (dark < 85, mid, light > 170 by lightness) covers the most
+ * opaque pixels, as drawn, without the saturation push colourOf gives a hue.
+ * '' only when the image has no opaque pixel at all.
+ */
+function neutralOf($im) {
+    $w = imagesx($im); $h = imagesy($im);
+    $band = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    for ($y = 0; $y < $h; $y++) {
+        for ($x = 0; $x < $w; $x++) {
+            $p = imagecolorat($im, $x, $y);
+            if ((($p >> 24) & 0x7F) > 96) continue;
+            $r = ($p >> 16) & 0xFF; $g = ($p >> 8) & 0xFF; $b = $p & 0xFF;
+            $l = (max($r, $g, $b) + min($r, $g, $b)) / 2;
+            $k = $l < 85 ? 0 : ($l < 170 ? 1 : 2);
+            $band[$k][0]++; $band[$k][1] += $r; $band[$k][2] += $g; $band[$k][3] += $b;
+        }
+    }
+    $k = 0;
+    for ($i = 1; $i < 3; $i++) if ($band[$i][0] > $band[$k][0]) $k = $i;
+    if (!$band[$k][0]) return '';
+    $c = $band[$k][0];
+    return sprintf('%02x%02x%02x', (int)round($band[$k][1] / $c), (int)round($band[$k][2] / $c), (int)round($band[$k][3] / $c));
 }
 
 /**
@@ -427,8 +538,11 @@ function colourOf($im) {
     // thin coloured line on a dark plate (an outline, a lettermark, a ring)
     // is a few dozen saturated pixels of a 48x48 field, and at four percent
     // every one of those answered '' and wore the fallback tint. Below half a
-    // percent the icon is greyscale in fact, not just in outline.
-    if ($totalW < 0.005 * $n) return '';
+    // percent the icon is greyscale in fact, not just in outline, and its
+    // colour is its own black, grey or white (neutralOf), never ''.
+    // An empty answer used to send the card to a hue made up from the app's
+    // name, which drew a purple ribbon over a black-and-white logo.
+    if ($totalW < 0.005 * $n) return neutralOf($im);
 
     $r = ($binR[$lo] + $binR[$best] + $binR[$hi]) / $totalW;
     $g = ($binG[$lo] + $binG[$best] + $binG[$hi]) / $totalW;
@@ -437,6 +551,146 @@ function colourOf($im) {
     list($hh, $ss, $ll) = rgbToHsl($r, $g, $b);
     list($nr, $ng, $nb) = hslToRgb($hh, max($ss, 0.6), 0.55);
     return sprintf('%02x%02x%02x', $nr, $ng, $nb);
+}
+
+/**
+ * How to fit a logo into a circular plate: [kind, plateHex, scale, tx, ty], or
+ * null when it cannot be measured.
+ *
+ * The logo is letterboxed (contain, centred, transparent padding) into a 64px
+ * square, because the client shows it with object-fit: contain and the numbers
+ * must describe what it sees, not a stretched copy. Then:
+ *   1. Find the box its solid pixels fill.
+ *   2. Classify: a disc (edges solid, both diagonals clear), a tile (square or
+ *      rounded square: edges solid and the corners or mid diagonals solid), or
+ *      a mark (a symbol on a clear background).
+ *   3. Disc: scaled so its own circle is the plate. Tile: sample its
+ *      background along the inside of its edge; if that colour is even the
+ *      plate takes it and the art inside is sized so its farthest pixel sits at
+ *      38% of the width, so the tile becomes a circle with no visible edge. A
+ *      patterned tile is scaled to cover the circle. Mark: farthest pixel at
+ *      40% of the width, on the client's light plate, or a dark one when the
+ *      mark itself is near white.
+ * A fully opaque square logo has no alpha to read and comes out as a tile.
+ */
+function fitOf($im) {
+    try {
+        $N = 64;
+        $w = imagesx($im); $h = imagesy($im);
+        if ($w < 1 || $h < 1) return null;
+        $cv = imagecreatetruecolor($N, $N);
+        if (!$cv) return null;
+        imagealphablending($cv, false);
+        imagesavealpha($cv, true);
+        imagefill($cv, 0, 0, imagecolorallocatealpha($cv, 0, 0, 0, 127));
+        $k = $N / max($w, $h);
+        $dw = max(1, (int)round($w * $k)); $dh = max(1, (int)round($h * $k));
+        imagecopyresampled($cv, $im, (int)floor(($N - $dw) / 2), (int)floor(($N - $dh) / 2), 0, 0, $dw, $dh, $w, $h);
+
+        // RGBA per pixel, alpha on 0..255 like a canvas
+        $d = [];
+        for ($Y = 0; $Y < $N; $Y++) for ($X = 0; $X < $N; $X++) {
+            $p = imagecolorat($cv, $X, $Y);
+            $d[$Y * $N + $X] = [($p >> 16) & 0xFF, ($p >> 8) & 0xFF, $p & 0xFF, (int)round((127 - (($p >> 24) & 0x7F)) * 255 / 127)];
+        }
+        imagedestroy($cv);
+        $px = function ($X, $Y) use ($d, $N) {
+            $X = max(0, min($N - 1, (int)round($X))); $Y = max(0, min($N - 1, (int)round($Y)));
+            return $d[$Y * $N + $X];
+        };
+        $dist = function ($p, $q) {
+            return sqrt(($p[0] - $q[0]) ** 2 + ($p[1] - $q[1]) ** 2 + ($p[2] - $q[2]) ** 2);
+        };
+
+        $x0 = $N; $y0 = $N; $x1 = -1; $y1 = -1;
+        for ($Y = 0; $Y < $N; $Y++) for ($X = 0; $X < $N; $X++) {
+            if ($d[$Y * $N + $X][3] > 40) {
+                if ($X < $x0) $x0 = $X; if ($X > $x1) $x1 = $X;
+                if ($Y < $y0) $y0 = $Y; if ($Y > $y1) $y1 = $Y;
+            }
+        }
+        if ($x1 < 0) return null;
+
+        $bw = $x1 - $x0 + 1; $bh = $y1 - $y0 + 1;
+        $cx = ($x0 + $x1 + 1) / 2; $cy = ($y0 + $y1 + 1) / 2;
+        $P = function ($u, $v) use ($px, $cx, $cy, $bw, $bh) {
+            return $px($cx - .5 + $u * $bw / 2, $cy - .5 + $v * $bh / 2);
+        };
+        $solid = function ($l) { foreach ($l as $p) if ($p[3] <= 200) return false; return true; };
+        $sq = min($bw, $bh) / max($bw, $bh) > .9;
+        $edges   = $solid([$P(0, -.92), $P(0, .92), $P(-.92, 0), $P(.92, 0)]);
+        $corners = $solid([$P(.86, .86), $P(-.86, .86), $P(.86, -.86), $P(-.86, -.86)]);
+        $mid     = $solid([$P(.74, .74), $P(-.74, .74), $P(.74, -.74), $P(-.74, -.74)]);
+        $kind = ($sq && $edges) ? (($corners || $mid) ? 'tile' : 'disc') : 'mark';
+
+        // farthest pixel from the box centre that passes $keep
+        $reach = function ($keep) use ($d, $N, $cx, $cy) {
+            $r = 0;
+            for ($Y = 0; $Y < $N; $Y++) for ($X = 0; $X < $N; $X++) {
+                if ($keep($d[$Y * $N + $X], $X, $Y)) {
+                    $dd = hypot($X + .5 - $cx, $Y + .5 - $cy);
+                    if ($dd > $r) $r = $dd;
+                }
+            }
+            return $r;
+        };
+
+        $plate = ''; $code = 'm';
+        if ($kind !== 'mark') {
+            $S = [];
+            for ($i = 0; $i < 28; $i++) {
+                $t = -.6 + ($i % 7) * .2;
+                if ($kind === 'tile') {
+                    $side = intdiv($i, 7);
+                    $S[] = [$P($t, -.88), $P($t, .88), $P(-.88, $t), $P(.88, $t)][$side];
+                } else {
+                    $a = $i / 28 * 2 * M_PI;
+                    $S[] = $P(.86 * cos($a), .86 * sin($a));
+                }
+            }
+            $med = [];
+            foreach ([0, 1, 2] as $ch) {
+                $v = array_column($S, $ch);
+                sort($v);
+                $med[$ch] = $v[count($v) >> 1];
+            }
+            $near = 0;
+            foreach ($S as $p) if ($dist($p, $med) < 36) $near++;
+            $even = $near / count($S) >= .8;
+            $plate = sprintf('%02x%02x%02x', $med[0], $med[1], $med[2]);
+            if ($kind === 'disc') {
+                $code = 'd';
+                $s = $N / max($bw, $bh) * 1.03;
+            } elseif ($even) {
+                $code = 't';
+                $rc = $reach(function ($p, $X, $Y) use ($dist, $med, $cx, $cy, $bw, $bh) {
+                    return $p[3] > 128 && $dist($p, $med) > 48
+                        && abs($X + .5 - $cx) < $bw * .45 && abs($Y + .5 - $cy) < $bh * .45;
+                });
+                $cover = $N / min($bw, $bh) * 1.03;
+                $s = $rc ? min(.38 * $N / $rc, $cover) : $cover;
+            } else {
+                $code = 'p';
+                $s = $N / min($bw, $bh) * 1.03;
+            }
+        } else {
+            $lum = 0; $n = 0;
+            $rm = $reach(function ($p) use (&$lum, &$n) {
+                if ($p[3] > 128) { $lum += .299 * $p[0] + .587 * $p[1] + .114 * $p[2]; $n++; return true; }
+                return false;
+            });
+            if ($rm <= 0) return null;
+            $s = .40 * $N / $rm;
+            if ($n && $lum / $n > 215) $plate = '242426';
+        }
+        // The browser draws translate() before scale(), so the offset that
+        // centres the box has to carry the scale itself.
+        return [$code, $plate, round($s, 3),
+                round($s * ($N / 2 - $cx) / $N * 100, 2),
+                round($s * ($N / 2 - $cy) / $N * 100, 2)];
+    } catch (Throwable $e) {
+        return null;
+    }
 }
 
 function rgbToHsl($r, $g, $b) {

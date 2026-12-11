@@ -10,6 +10,24 @@ It never modifies Community Applications. Everything is layered on top and scope
 
 ![The Info drawer](screenshots/app-drawer.png)
 
+### Card themes
+
+Pick a theme in the settings drawer (the gear at the top right of the Apps page). The cards change as you pick, and closing the drawer keeps your choice.
+
+| | |
+| --- | --- |
+| **Classic** ![Classic](screenshots/theme-classic.png) | **Trading card** ![Trading card](screenshots/theme-trading-card.png) |
+| **Medal ribbon** ![Medal ribbon](screenshots/theme-medal-ribbon.png) | **Medal ribbon, corner tab** ![Medal ribbon with corner tab](screenshots/theme-medal-ribbon-corner-tab.png) |
+| **Medal citation** ![Medal citation](screenshots/theme-medal-citation.png) | **Medal citation, corner tab** ![Medal citation with corner tab](screenshots/theme-medal-citation-corner-tab.png) |
+| **Movie poster** ![Movie poster](screenshots/theme-movie-poster.png) | **Game cartridge** ![Game cartridge](screenshots/theme-game-cartridge.png) |
+| **App facts** ![App facts](screenshots/theme-app-facts.png) | |
+
+Every theme marks a card as **New** (added in the past 7 days), **Updated** (in the past 7 days), **Trending** (top 5% of stars gained this week) or **Rising** (star pace at least twice its usual), each in its own style. New and Updated show brighter when they happened since your last visit.
+
+![The settings drawer](screenshots/settings-drawer.png)
+
+![What's new](screenshots/whats-new.png)
+
 ## Requirements
 
 - Unraid 6.12 or newer with the **Community Applications** plugin installed.
@@ -36,7 +54,8 @@ Then set your token at **Settings → Utilities → Unraid Modern App Store**.
 - **Pinned Apps** and **Installed Apps** rendered by the plugin.
 - **A restyled Info drawer**, with the description, details and maintainer as one column of cards, and a built-in screenshot lightbox. The maintainer's own drawer lists their apps as the same cards the store uses.
 - **A Modern view toggle** in the toolbar to hand the page back to Community Applications at any time.
-- **Cards per row** is a setting (2 to 6, default 3). A narrower window shows as many as fit.
+- **Cards per row** is a setting (2 to 8). A narrower window shows as many as fit.
+- **Card themes**, an accent colour, app name case (theme default, as written, ALL CAPS, Title Case, lowercase) and a switch to turn off card animations.
 
 ## How the trending windows work
 
@@ -68,12 +87,14 @@ Community Applications publishes most project links as `ca.unraid.net/cdn/...` r
 
 ## What it writes
 
-Only its own two directories:
+Only its own directories:
 
-- `/usr/local/emhttp/plugins/modern.appstore/`
-- `/boot/config/plugins/modern.appstore/` (settings, the star database and its history)
+- `/usr/local/emhttp/plugins/modern.appstore/` (the plugin itself)
+- `/boot/config/plugins/modern.appstore/` (settings and the cron file only; nothing else is written to the flash drive)
+- `/mnt/user/appdata/modern.appstore/` (the star database and its history)
+- `/tmp/modern.appstore/` (caches, locks and stamps, rebuilt as needed)
 
-Both are removed on uninstall. It never writes to any Community Applications path.
+Settings, the plugin and the RAM caches are removed on uninstall; appdata is left in place. It never writes to any Community Applications path.
 
 ## Licence
 

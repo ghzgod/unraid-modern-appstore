@@ -23,6 +23,49 @@
 // harmless no-op instead of a "cannot redeclare function" fatal.
 if (!function_exists('gas_scan_days')) {
 
+// Storage layout. Settings and the cron file live on the flash drive; nothing
+// else may be written there at runtime. History that is costly to rebuild
+// lives in the data dir (appdata). Rebuildable caches, locks and stamps live
+// in RAM. Nothing here prints or sends headers, so CLI scripts can include it.
+if (!defined('GAS_FLASH_DIR'))    define('GAS_FLASH_DIR', '/boot/config/plugins/modern.appstore');
+if (!defined('GAS_RAM_DIR'))      define('GAS_RAM_DIR', '/tmp/modern.appstore');
+if (!defined('GAS_DATA_DEFAULT')) define('GAS_DATA_DEFAULT', '/mnt/user/appdata/modern.appstore');
+
+// The data dir a cfg asks for. Empty, or anything on the flash drive, falls
+// back to the appdata default so history never lands on the flash.
+function gas_data_dir(array $cfg) {
+    $d = rtrim(trim((string)($cfg['DATA_DIR'] ?? ($cfg['datadir'] ?? ''))), '/');
+    if ($d === '' || $d === GAS_FLASH_DIR || $d === '/boot' || strpos($d, '/boot/') === 0) {
+        return GAS_DATA_DEFAULT;
+    }
+    return $d;
+}
+
+// True when the data dir can be used. A dir under /mnt/<x> is only created if
+// /mnt/<x> is really mounted: creating it before the array is up hides every
+// share, so an unmounted path returns false and nothing is made.
+function gas_data_ready($dir) {
+    if ($dir === '') return false;
+    if (is_dir($dir)) return true;
+    if (preg_match('#^/mnt/([^/]+)(/|$)#', $dir, $m)) {
+        $mp = '/mnt/' . $m[1];
+        $mounted = false;
+        foreach ((array)@file('/proc/mounts', FILE_IGNORE_NEW_LINES) as $line) {
+            $f = explode(' ', $line);
+            if (isset($f[1]) && $f[1] === $mp) { $mounted = true; break; }
+        }
+        if (!$mounted) return false;
+    }
+    @mkdir($dir, 0755, true);
+    return is_dir($dir);
+}
+
+// The RAM dir for caches, locks and stamps, created on demand.
+function gas_ram_dir() {
+    @mkdir(GAS_RAM_DIR, 0755, true);
+    return GAS_RAM_DIR;
+}
+
 // Only the intervals the cron line below can express, so a hand-edited config
 // cannot write a schedule that never fires. A string, because '6h', '12h' and
 // 'off' sit alongside the day counts; the key keeps its old name so an existing
@@ -42,29 +85,59 @@ function gas_default_sort($v) {
     return in_array($v, $valid, true) ? $v : 'new';
 }
 
-// Two to six covers every window this plugin is likely to meet: two for
-// people who want big cards, six for an ultrawide, three as the default so
+// Two to eight. Cards narrower than their 340px design scale down whole, so
+// a high count gives small cards, five as the default so
 // the type stays large. The grid still drops columns on a window too narrow
 // to hold that many 340px cards, so a high number is safe on a laptop.
 function gas_cards_per_row($v) {
     $v = (int)$v;
-    return ($v >= 2 && $v <= 6) ? $v : 3;
+    return ($v >= 2 && $v <= 8) ? $v : 5;
 }
 
-function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanDays, $defaultSort, $cardsPerRow = 3, $hideIncompatible = 'no') {
+// The card looks the grid can draw. The client owns the artwork; this list only
+// stops a hand-edited config from naming a look it does not have, which would
+// leave the grid with no styles at all instead of the Classic card.
+function gas_card_theme($v) {
+    // A3 (trading card, text on art) was retired; a saved A3 shows as A1.
+    if ($v === 'A3') return 'A1';
+    $valid = ['classic', 'A1', 'B1a', 'B1b', 'B2a', 'B2b', 'C1', 'D1', 'E'];
+    if (in_array($v, $valid, true)) return $v;
+    // any other design with its status label moved to a shaded corner (a)
+    // or a corner tab (b): classica, A1b, Ea...
+    return preg_match('/^(classic|A1|C1|D1|E)[ab]$/', (string)$v) ? $v : 'classic';
+}
+
+// 'system' follows Unraid's own accent; otherwise a bare 6-digit hex (no #),
+// lowercased so the same colour never reads as two different settings.
+function gas_card_accent($v) {
+    $v = is_string($v) ? strtolower(trim($v)) : '';
+    return preg_match('/^[0-9a-f]{6}$/', $v) ? $v : 'system';
+}
+
+function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanDays, $defaultSort, $cardsPerRow = 5, $hideIncompatible = 'no', $cardTheme = 'classic', $cardAccent = 'system', $cardMotion = 'on', $cardNames = 'theme') {
     $token   = str_replace(["\"", "\n", "\r"], "", $token);
     $datadir = rtrim(str_replace(["\"", "\n", "\r"], "", $datadir), '/');
-    if ($datadir === '') $datadir = '/boot/config/plugins/modern.appstore';
+    $datadir = gas_data_dir(['DATA_DIR' => $datadir]);
     $service = ($service === 'enabled') ? 'enabled' : 'disabled';
     $notifications = ($notifications === 'disabled') ? 'disabled' : 'enabled';
     $scanDays = gas_scan_days($scanDays);
     $defaultSort = gas_default_sort($defaultSort);
     $cardsPerRow = gas_cards_per_row($cardsPerRow);
     $hideIncompatible = ($hideIncompatible === 'yes' || $hideIncompatible === true || $hideIncompatible === '1') ? 'yes' : 'no';
-    $out = "TOKEN=\"$token\"\nSERVICE=\"$service\"\nNOTIFICATIONS=\"$notifications\"\nDATA_DIR=\"$datadir\"\nSCAN_DAYS=\"$scanDays\"\nDEFAULT_SORT=\"$defaultSort\"\nCARDS_PER_ROW=\"$cardsPerRow\"\nHIDE_INCOMPATIBLE=\"$hideIncompatible\"\n";
+    $cardTheme = gas_card_theme($cardTheme);
+    $cardAccent = gas_card_accent($cardAccent);
+    $cardMotion = ($cardMotion === 'off') ? 'off' : 'on';
+    $cardNames = gas_card_names($cardNames);
+    $out = "TOKEN=\"$token\"\nSERVICE=\"$service\"\nNOTIFICATIONS=\"$notifications\"\nDATA_DIR=\"$datadir\"\nSCAN_DAYS=\"$scanDays\"\nDEFAULT_SORT=\"$defaultSort\"\nCARDS_PER_ROW=\"$cardsPerRow\"\nHIDE_INCOMPATIBLE=\"$hideIncompatible\"\nCARD_THEME=\"$cardTheme\"\nCARD_ACCENT=\"$cardAccent\"\nCARD_MOTION=\"$cardMotion\"\nCARD_NAMES=\"$cardNames\"\n";
     file_put_contents($path, $out);
     @chmod($path, 0600);
-    @mkdir($datadir, 0755, true);
+    gas_data_ready($datadir);
+}
+
+// How app names are cased on the cards: the theme's own style, exactly as
+// the author wrote them, or forced upper, title or lower case
+function gas_card_names($v) {
+    return in_array($v, ['theme', 'author', 'upper', 'title', 'lower'], true) ? $v : 'theme';
 }
 
 function gas_write_cron($path, $scanDays = '1') {
@@ -123,19 +196,22 @@ function gas_mask_token($token) {
 function gas_read_cfg($path) {
     $cfg = is_file($path) ? @parse_ini_file($path) : [];
     if (!is_array($cfg)) $cfg = [];
-    // A cfg written before this setting existed has no CARDS_PER_ROW line
-    // and lands on 3, the grid's fixed count before the setting existed, so
-    // an update changes nothing until the user asks.
-    $cardsPerRow = gas_cards_per_row($cfg['CARDS_PER_ROW'] ?? 3);
+    // A cfg with no CARDS_PER_ROW line lands on the default.
+    $cardsPerRow = gas_cards_per_row($cfg['CARDS_PER_ROW'] ?? 5);
     return [
         'token'         => $cfg['TOKEN'] ?? '',
         'service'       => $cfg['SERVICE'] ?? 'enabled',
         'notifications' => (($cfg['NOTIFICATIONS'] ?? 'enabled') === 'disabled') ? 'disabled' : 'enabled',
-        'datadir'       => $cfg['DATA_DIR'] ?? '/boot/config/plugins/modern.appstore',
+        'datadir'       => gas_data_dir($cfg),
         'scandays'      => gas_scan_days($cfg['SCAN_DAYS'] ?? '1'),
         'defaultsort'   => gas_default_sort($cfg['DEFAULT_SORT'] ?? 'new'),
         'cardsperrow'   => (string)$cardsPerRow,
         'hideincompatible' => (($cfg['HIDE_INCOMPATIBLE'] ?? 'no') === 'yes') ? 'yes' : 'no',
+        'cardtheme'     => gas_card_theme($cfg['CARD_THEME'] ?? 'classic'),
+        'cardaccent'    => gas_card_accent($cfg['CARD_ACCENT'] ?? 'system'),
+        // the themed cards' hover lift, medal spin, sheen and title scroll
+        'cardmotion'    => (($cfg['CARD_MOTION'] ?? 'on') === 'off') ? 'off' : 'on',
+        'cardnames'     => gas_card_names($cfg['CARD_NAMES'] ?? 'theme'),
     ];
 }
 

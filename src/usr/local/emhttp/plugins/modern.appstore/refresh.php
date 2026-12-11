@@ -13,11 +13,11 @@ header('Content-Type: application/json');
 const COOLDOWN = 3600;
 $base = '/usr/local/emhttp/plugins/modern.appstore';
 $php  = $base . '/fetch_stars.php';
-$cfg  = @parse_ini_file('/boot/config/plugins/modern.appstore/modern.appstore.cfg') ?: [];
-$dataDir = trim($cfg['DATA_DIR'] ?? '') ?: '/boot/config/plugins/modern.appstore';
+
+require_once __DIR__ . '/config.php';
 
 $now = time();
-$lm  = @json_decode(@file_get_contents($dataDir . '/last_manual.json'), true);
+$lm  = @json_decode(@file_get_contents(gas_ram_dir() . '/last_manual.json'), true);
 $last = (int)($lm['ts'] ?? 0);
 if ($now - $last < COOLDOWN) {
     echo json_encode(['started' => false, 'cooldown' => true, 'next_allowed' => $last + COOLDOWN, 'last' => $last]);
@@ -29,7 +29,7 @@ if (trim(@shell_exec("pgrep -f 'fetch_stars\\.php' 2>/dev/null") ?? '') !== '') 
     exit;
 }
 
-@file_put_contents($base . '/progress.json', json_encode([
+@file_put_contents(gas_ram_dir() . '/progress.json', json_encode([
     'running' => true, 'done' => 0, 'total' => 0,
     'ok' => 0, 'not_modified' => 0, 'missing' => 0, 'errors' => 0, 'updated_at' => $now,
 ], JSON_UNESCAPED_SLASHES));

@@ -67,7 +67,7 @@ PLUGIN_URL="https://raw.githubusercontent.com/ghzgod/unraid-modern-appstore/main
 SUPPORT_URL="https://github.com/ghzgod/unraid-modern-appstore"
 
 # --- payload files (order: php, js, css, pages, readme) --------------------
-FILES=(fetch_stars.php refresh.php cancel.php newscan.php scanpage.php applist.php pinned.php lastupdate.php ghcrdl.php icontone.php addeddate.php about.php latest.php config.php settings.php inject.js inject.css ModernAppStore.page ModernAppStoreLoader.page README.md)
+FILES=(event/started fetch_stars.php refresh.php cancel.php progress.php newscan.php scanpage.php applist.php pinned.php lastupdate.php ghcrdl.php icontone.php addeddate.php about.php latest.php config.php settings.php inject.js inject.css ModernAppStore.page ModernAppStoreLoader.page README.md)
 
 # guard: CDATA cannot contain ]]>
 for f in "${FILES[@]}"; do
@@ -83,8 +83,10 @@ if [ ! -s icon.png ]; then
 fi
 
 emit_payload() {
-  local f="$1"
-  printf '<FILE Name="/usr/local/emhttp/plugins/%s/%s">\n<INLINE>\n<![CDATA[\n' "$NAME" "$f"
+  local f="$1" mode=""
+  # scripts under event/ must be executable for Unraid to run them
+  case "$f" in event/*) mode=' Mode="0755"' ;; esac
+  printf '<FILE Name="/usr/local/emhttp/plugins/%s/%s"%s>\n<INLINE>\n<![CDATA[\n' "$NAME" "$f" "$mode"
   cat "$SRC/$f"
   printf ']]>\n</INLINE>\n</FILE>\n\n'
 }
@@ -1030,10 +1032,14 @@ cat <<'POSTINSTALL'
 <FILE Run="/bin/bash">
 <INLINE>
 <![CDATA[
-# Data dir lives on the flash (like every other plugin) so it exists BEFORE the
-# array mounts. A directory created under /mnt/user at plugin-install time (which
-# runs early in boot, before the array) leaves /mnt/user non-empty and makes shfs
-# refuse to mount it, hiding every user share. Never write to /mnt/user here.
+# Storage layout: settings and the cron file live on the flash (APPDATA below),
+# which exists BEFORE the array mounts. History lives in
+# /mnt/user/appdata/modern.appstore and caches in /tmp/modern.appstore; the
+# event/started script (run on array start) creates and fills the former. A
+# directory created under /mnt/user at plugin-install time (which runs early in
+# boot, before the array) leaves /mnt/user non-empty and makes shfs refuse to
+# mount it, hiding every user share. Never create directories under /mnt/user
+# here.
 APPDATA=/boot/config/plugins/modern.appstore
 OLD_ID=appstore.github.addon
 OLDDATA=/boot/config/plugins/$OLD_ID
@@ -1062,7 +1068,7 @@ fi
 CFG=/boot/config/plugins/modern.appstore/modern.appstore.cfg
 # seed an EMPTY token only if no config exists yet (preserves an existing token)
 if [ ! -f "$CFG" ]; then
-  printf 'TOKEN=""\nSERVICE="enabled"\nDATA_DIR="%s"\nSCAN_DAYS="1"\n' "$APPDATA" > "$CFG"
+  printf 'TOKEN=""\nSERVICE="enabled"\nDATA_DIR="/mnt/user/appdata/modern.appstore"\nSCAN_DAYS="1"\n' > "$CFG"
   chmod 600 "$CFG"
 fi
 # An install from before the interval was a setting has no SCAN_DAYS line. Give
@@ -1070,10 +1076,6 @@ fi
 # which is too coarse for the trending windows to hold anything.
 if ! grep -q '^SCAN_DAYS=' "$CFG" 2>/dev/null; then
   printf 'SCAN_DAYS="1"\n' >> "$CFG"
-fi
-# migrate a legacy DATA_DIR under /mnt/user off the array (it breaks shfs mounting)
-if grep -q 'DATA_DIR="/mnt/user' "$CFG" 2>/dev/null; then
-  sed -i 's#^DATA_DIR=.*#DATA_DIR="'"$APPDATA"'"#' "$CFG"
 fi
 CRON=/boot/config/plugins/modern.appstore/modern.appstore.cron
 # Full scan on the configured interval, plus an hourly check that only pulls
@@ -1091,12 +1093,19 @@ esac
 {
   if [ -n "$SCAN_FULL" ]; then echo "$SCAN_FULL php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php >/dev/null 2>&1"; fi
   echo '23 * * * * php /usr/local/emhttp/plugins/modern.appstore/fetch_stars.php --new-only 1 >/dev/null 2>&1'
-} > "$CRON"
-/usr/local/sbin/update_cron 2>/dev/null
-# restore persisted star data into the tmpfs webroot so badges work after a reboot
-cp -f "$APPDATA/stars.json"  /usr/local/emhttp/plugins/modern.appstore/ 2>/dev/null
-cp -f "$APPDATA/apps.json"   /usr/local/emhttp/plugins/modern.appstore/ 2>/dev/null
-cp -f "$APPDATA/status.json" /usr/local/emhttp/plugins/modern.appstore/ 2>/dev/null
+} > /tmp/modern.appstore.cron.new
+# Only touch the flash when the schedule actually changed, so a boot does not
+# rewrite it every time.
+if ! cmp -s /tmp/modern.appstore.cron.new "$CRON"; then
+  cp -f /tmp/modern.appstore.cron.new "$CRON"
+  /usr/local/sbin/update_cron 2>/dev/null
+fi
+rm -f /tmp/modern.appstore.cron.new
+# With the array already up (an update while running), migrate and restore now.
+# At boot the array's started event runs the same script once /mnt is mounted.
+if grep -qs ' /mnt/user ' /proc/mounts; then
+  /usr/local/emhttp/plugins/modern.appstore/event/started
+fi
 # What the installer says depends on whether there is anything left to do.
 # The token line was printed unconditionally, so every update told a server
 # that had a token configured months ago to go and configure one, which reads
@@ -1125,6 +1134,7 @@ rm -f /boot/config/plugins/modern.appstore/modern.appstore.cron
 /usr/local/sbin/update_cron 2>/dev/null
 rm -rf /usr/local/emhttp/plugins/modern.appstore
 rm -rf /boot/config/plugins/modern.appstore
+rm -rf /tmp/modern.appstore
 ]]>
 </INLINE>
 </FILE>

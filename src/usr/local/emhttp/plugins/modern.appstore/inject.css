@@ -317,23 +317,23 @@ body.asga-drawer-open { overflow: hidden; }
    8px padding and a 10px/12px margin. On a panel header that renders the close
    (and the header actions beside it) as a wide labelled box instead of
    an icon, so every one of those is reset here rather than fought with later. */
-.asga-drawer-close,
-.asga-drawer-action {
+:root .asga-drawer-close,
+:root .asga-drawer-action {
   display: inline-flex; align-items: center; justify-content: center;
-  /* !important on exactly the properties Unraid's global button rule sets.
-     That rule is button:where(:not(.unapi *)), and :where() contributes no
-     specificity, yet it still wins these in practice, so they are forced here
-     the same way this file already forces CA's grid rules further up. */
+  /* Unraid's global rule is button[type="button"]:where(...), specificity
+     (0,1,1), which outranks a lone class and painted its gradient border on
+     this icon. The :root prefix lifts these rules above it; the !important
+     lines stay as the same guard this file uses on CA's grid rules. */
   width: 28px !important; min-width: 28px !important; height: 28px; box-sizing: border-box;
   margin: 0 !important; padding: 0 !important; border: 1px solid transparent; border-radius: 6px;
   background: none; color: inherit; opacity: 0.7;
   font-size: 1.5rem; line-height: 1; text-transform: none !important; letter-spacing: normal;
   font-weight: normal; cursor: pointer;
 }
-.asga-drawer-close:hover,
-.asga-drawer-action:hover { opacity: 1; border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); }
-.asga-drawer-close:focus-visible,
-.asga-drawer-action:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+:root .asga-drawer-close:hover,
+:root .asga-drawer-action:hover { opacity: 1; border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); }
+:root .asga-drawer-close:focus-visible,
+:root .asga-drawer-action:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
 /* The check-for-updates header button spins its icon while runUpdateCheck()
    (inject.js) is waiting on an answer. It is the only thing on screen that
    moves while the check runs, so it has to be the thing that says the check
@@ -379,7 +379,42 @@ body.asga-drawer-open { overflow: hidden; }
    shell above. The page it mirrors (Settings, Utilities, Unraid Modern App
    Store) lays labels out in a 35% right-aligned grid; this drawer is too
    narrow for that, so every label sits above its own full-width control. ---- */
-.asga-settings-field { margin-top: 18px; }
+.asga-settings-field { margin-top: 12px; }
+/* Compact layout, so Apply never needs a scroll: group headings, short
+   selects two to a row, on/off settings as one-line switches, and the
+   actions in a footer pinned under the scrolling body. */
+.asga-settings-section {
+  margin: 18px 0 2px; padding-bottom: 6px; font-size: 1.1rem; font-weight: 700;
+  letter-spacing: .08em; text-transform: uppercase; opacity: .6;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.25);
+}
+.asga-settings-section:first-child { margin-top: 6px; }
+.asga-settings-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.asga-settings-row > .asga-settings-field, .asga-settings-row > .asga-settings-field:first-child { min-width: 0; margin-top: 12px; }
+.asga-settings-switchrow > .asga-switch-state { display: none !important; }
+.asga-settings-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin-top: 4px; }
+.asga-settings-switchlabel { font-size: 1.3rem; cursor: pointer; }
+.asga-switch {
+  position: relative; flex: none; width: 40px !important; height: 22px !important; min-width: 0 !important;
+  margin: 0 !important; padding: 0 !important; border-radius: 11px !important; cursor: pointer;
+  border: 1px solid rgba(127, 127, 127, 0.4) !important;
+  background: rgba(127, 127, 127, 0.25) !important; background-image: none !important;
+  transition: background-color .15s ease, border-color .15s ease;
+}
+.asga-switch::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35); transition: transform .15s ease;
+}
+.asga-switch[aria-checked="true"] { background: #ff8c2f !important; border-color: #ff8c2f !important; }
+.asga-switch[aria-checked="true"]::after { transform: translateX(18px); }
+.asga-switch:hover { border-color: #ff8c2f !important; }
+.asga-switch:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .asga-switch, .asga-switch::after { transition: none; } }
+.asga-settings-foot { flex: none; padding: 10px 20px 12px; border-top: 1px solid rgba(127, 127, 127, 0.3); background: var(--background-color, #1c1c1c); }
+/* Card theme: the design and, for the medal designs, its corner label */
+.asga-settings-pair { display: flex; gap: 8px; }
+.asga-settings-pair > span { flex: 1 1 0; min-width: 0; }
+.asga-settings-pair > span[hidden] { display: none; }
 .asga-settings-field:first-child { margin-top: 4px; }
 .asga-settings-label {
   display: block; margin-bottom: 6px; font-size: 1.1rem; font-weight: 700;
@@ -466,33 +501,31 @@ body.dark .asga-settings-select { color-scheme: dark; }
   text-decoration: underline; cursor: pointer;
 }
 .asga-settings-clearbtn:hover { opacity: 0.8; }
-/* Apply and Refresh now are real actions and are meant to read as buttons, so
-   unlike the drawer close and the clear-token link above, Unraid's stock
-   button box model (86px min-width, uppercase, 8px padding, the 10/12/10/0
-   margin) is kept; only colour and radius are layered on top of it. */
-.asga-settings-actions { display: flex; flex-wrap: wrap; align-items: center; margin-top: 22px; }
-.asga-settings-apply,
-.asga-settings-refreshbtn {
-  border: 1px solid rgba(127, 127, 127, 0.3);
-  border-radius: 8px;
-  background: rgba(127, 127, 127, 0.08);
-  color: inherit;
-  cursor: pointer;
+/* Apply and Refresh now wear the dialog buttons (.asga-modal-btn): same box,
+   same colours. Unraid's global button[type=button] rule outranks a single
+   class and drew its own gradient, uppercase and 10/12px margins here, so
+   both are scoped under .asga-settings-foot to outrank it. Secondary first,
+   primary last, right-aligned, as in every dialog. */
+.asga-settings-foot { padding: 12px 20px; }
+.asga-settings-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; }
+.asga-settings-foot .asga-settings-apply,
+.asga-settings-foot .asga-settings-refreshbtn {
+  box-sizing: border-box; height: 34px; min-width: 128px; margin: 0; padding: 0 16px;
+  border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.3); background-size: auto;
+  background: rgba(127, 127, 127, 0.10); color: inherit;
+  font-family: inherit; font-size: 1.3rem; font-weight: 600; line-height: 1;
+  text-transform: none; letter-spacing: normal; cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.asga-settings-apply:hover,
-.asga-settings-refreshbtn:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); }
-.asga-settings-apply:focus-visible,
-.asga-settings-refreshbtn:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
-/* Apply is the primary action: a solid accent fill, the same treatment the
-   Info drawer gives its own primary button (.actionsPopup). */
-.asga-settings-apply {
-  background: #ff8c2f; border-color: #ff8c2f; color: #16130f; font-weight: 600;
-}
-.asga-settings-apply:hover {
-  background: color-mix(in srgb, #ff8c2f 85%, black);
-  border-color: color-mix(in srgb, #ff8c2f 85%, black);
-}
-.asga-settings-status { margin-top: 12px; font-size: 1.1rem; opacity: 0.7; min-height: 1.4em; }
+.asga-settings-foot .asga-settings-refreshbtn:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); color: inherit; }
+.asga-settings-foot .asga-settings-apply { border-color: #ff8c2f; background: #ff8c2f; color: #17140f; }
+.asga-settings-foot .asga-settings-apply:hover { border-color: #ffa057; background: #ffa057; color: #17140f; }
+.asga-settings-foot .asga-settings-apply:focus-visible,
+.asga-settings-foot .asga-settings-refreshbtn:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-settings-foot .asga-settings-apply:disabled,
+.asga-settings-foot .asga-settings-refreshbtn:disabled { opacity: 0.5; cursor: default; }
+.asga-settings-status { flex: 1 1 100%; order: -1; font-size: 1.1rem; opacity: 0.7; }
+.asga-settings-actions .asga-settings-status:empty { display: none; }
 
 /* GitHub-view on/off toggle */
 .asga-toggle { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; user-select: none; }
@@ -558,6 +591,10 @@ body.dark .asga-settings-select { color-scheme: dark; }
    that width, clamps the result to the configured minimum and maximum, and
    writes it onto the grid as --asga-cols. CSS never chooses the count; it
    only turns whatever count it is handed into a card width. */
+.asga-grid > .asga-tile { zoom: var(--asga-zoom, 1); }
+/* Under its 340px design width a card is zoomed (fitColumns sets the factor),
+   so --cw stays at the 340px the card is laid out at; the zoom does the rest. */
+.asga-grid.asga-zoomed > .asga-tile { --cw: 340px; }
 .asga-tile {
   position: relative;
   /* One column of the grid, which is the grid less its gaps divided by the
@@ -587,7 +624,7 @@ body.dark .asga-settings-select { color-scheme: dark; }
   word-break: break-word;
 }
 .asga-tile > *, .asga-tile-head > *, .asga-tile-byline > * { min-width: 0; max-width: 100%; }
-.asga-tile:hover { border-color: #ff8c2f; }
+.asga-tile:hover { border-color: var(--asga-card-accent, #ff8c2f); }
 /* The card the reader just asked for. It flashes three times and then holds a
    quiet outline, because a search for an app's name can return a dozen cards
    and the one that was actually asked for should not have to be hunted for.
@@ -600,12 +637,12 @@ body.dark .asga-settings-select { color-scheme: dark; }
    It sits on the accent this plugin uses for everything the reader is meant
    to act on. */
 @keyframes asga-flash-ring {
-  0%, 100% { outline-color: rgba(255, 140, 47, 0.55); }
-  50%      { outline-color: rgba(255, 140, 47, 0.12); }
+  0%, 100% { outline-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 55%, transparent); }
+  50%      { outline-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 12%, transparent); }
 }
 .asga-tile.asga-flash {
-  border-color: #ff8c2f;
-  outline: 2px solid rgba(255, 140, 47, 0.55);
+  border-color: var(--asga-card-accent, #ff8c2f);
+  outline: 2px solid color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 55%, transparent);
   outline-offset: 2px;
   animation: asga-flash-ring 0.6s ease-in-out 3;
 }
@@ -1041,16 +1078,16 @@ body.asga-active {
   min-width: 0;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.asga-btn:hover { border-color: #ff8c2f; background: rgba(255,140,47,0.14); }
+.asga-btn:hover { border-color: var(--asga-card-accent, #ff8c2f); background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 14%, transparent); }
 .asga-btn-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 /* Install is the one thing a card is for, so it is the one button that is
    filled rather than outlined. The fill is the accent this project already
    uses for every interactive surface, not a second primary colour. */
 .asga-btn.asga-install {
-  border-color: #ff8c2f; background: #ff8c2f;
-  color: #17140f; font-weight: 700;
+  border-color: var(--asga-card-accent, #ff8c2f); background: var(--asga-card-accent, #ff8c2f);
+  color: var(--asga-card-accent-ink, #17140f); font-weight: 700;
 }
-.asga-btn.asga-install:hover { background: #ffa057; border-color: #ffa057; }
+.asga-btn.asga-install:hover { background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 82%, #fff); border-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 82%, #fff); }
 /* #6ac47f is this project's one positive semantic colour. It means a state the
    server is already in, and the pinned button wears it. It is the only hue
    besides the accent that carries meaning, and it never competes with the
@@ -1513,6 +1550,9 @@ html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn:focus-visible { outlin
 /* the current sort is named in the accent colour alone: a tick would push its
    label out of line with every other entry in the list */
 .asga-sortmenu-cur { color: #ff8c2f; }
+/* an option the select has disabled: greyed, and clicks fall through to the
+   menu, where pick() finds no item and does nothing */
+.asga-sortmenu-item.asga-sortmenu-off { opacity: 0.4; pointer-events: none; }
 html:not(.Theme--legacyOS) body.asga-active .asga-sortsel:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
 html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink {
   display: inline-flex; align-items: center; justify-content: center;
@@ -1747,6 +1787,10 @@ body.asga-active #sidenavContent.asga-drawer-wait::after {
 /* past ten seconds the request is still out and still being waited on (see
    drawerCheck in inject.js); the word says so rather than the panel giving up */
 body.asga-active #sidenavContent.asga-drawer-wait.asga-drawer-slow::after { content: 'Still loading'; }
+/* a reopen answered from memory (drawerMemo in inject.js) is ready within a
+   frame or two: the panel stays blank for that moment, with no wheel */
+body.asga-active #sidenavContent.asga-drawer-wait.asga-drawer-quick::before,
+body.asga-active #sidenavContent.asga-drawer-wait.asga-drawer-quick::after { content: none; }
 /* the word alone for anyone who asked their OS for less motion; a wheel that
    does not turn says nothing a static ring can */
 @media (prefers-reduced-motion: reduce) {
@@ -2720,23 +2764,88 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
 .asga-modal-actions {
   display: flex; gap: 10px; justify-content: flex-end; padding: 20px;
 }
-/* Unraid's global <button> rule (86px min-width, uppercase, 10/12px margins)
-   wins over plain class rules, which is what made OK and Cancel two sizes and
-   pushed them off the right edge. The same properties are forced here the way
-   .asga-drawer-close forces them, so both buttons are one size. */
-.asga-modal-btn {
-  box-sizing: border-box; height: 34px; min-width: 128px !important;
-  margin: 0 !important; padding: 0 16px !important;
-  border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.3);
-  font-size: 1.3rem; font-weight: 600; line-height: 1;
-  text-transform: none !important; letter-spacing: normal; cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+/* Unraid's global <button> rule (86px min-width, uppercase, 10/12px margins,
+   a gradient background and border) is button[type=button], which outranks
+   a single class, so the dialog buttons drew Unraid's gradient and animated
+   from it to the hover colour. Scoped under .asga-modal they outrank it and
+   every dialog draws only its own colours. */
+.asga-modal .asga-modal-btn {
+  box-sizing: border-box; height: 34px; min-width: 128px; margin: 0; padding: 0 16px;
+  border-radius: 8px; border: 1px solid rgba(127, 127, 127, 0.3); background-size: auto;
+  font-family: inherit; font-size: 1.3rem; font-weight: 600; line-height: 1;
+  text-transform: none; letter-spacing: normal; cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.asga-modal-ok { border-color: #ff8c2f; background: #ff8c2f; color: #17140f; }
-.asga-modal-ok:hover { background: #ffa057; border-color: #ffa057; }
-.asga-modal-cancel { background: rgba(127,127,127,0.10); color: var(--asga-fg); }
-.asga-modal-cancel:hover { border-color: #ff8c2f; background: rgba(255,140,47,0.14); }
+.asga-modal .asga-modal-ok { border-color: #ff8c2f; background: #ff8c2f; color: #17140f; }
+.asga-modal .asga-modal-ok:hover { background: #ffa057; border-color: #ffa057; color: #17140f; }
+.asga-modal .asga-modal-cancel { background: rgba(127,127,127,0.10); color: var(--asga-fg); }
+.asga-modal .asga-modal-cancel:hover { border-color: #ff8c2f; background: rgba(255,140,47,0.14); color: var(--asga-fg); }
 .asga-modal-btn:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+
+/* What's new: the attention modal's frame, one themed card at a time.
+   Every card is real (makeThemedTile), drawn at its 340px width and zoomed
+   to 296px. All of them share one grid cell, so the stage is the tallest
+   card's height and nothing moves when the theme changes. */
+.asga-modal.asga-wn { max-width: 700px; }
+.asga-wn .asga-drawer-header { gap: 12px; }
+.asga-wn-ver { font-size: 1.3rem; white-space: nowrap; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--asga-fg) 62%, transparent); }
+.asga-wn-ver b { color: #ff8c2f; font-weight: 600; }
+.asga-wn .asga-drawer-actions { margin-left: auto; }
+.asga-wn-body { padding: 18px 20px 20px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.asga-wn-lead { margin: 0; font-size: 1.5rem; line-height: 1.5; text-align: center;
+  color: color-mix(in srgb, var(--asga-fg) 80%, transparent); }
+.asga-wn-name { font-size: 1.3rem; font-weight: 700; letter-spacing: 0.4px; padding: 6px 16px; border-radius: 999px;
+  color: #ff8c2f; background: rgba(255,140,47,0.14); border: 1px solid rgba(255,140,47,0.4); }
+.asga-wn-corner { display: flex; gap: 0; margin-top: -4px; }
+.asga-wn-corner.asga-wn-corner-off { visibility: hidden; }
+/* a two-way switch, Unraid's button rule forced off as on the arrows */
+.asga-wn-corner button {
+  box-sizing: border-box; height: 28px; min-width: 0 !important; margin: 0 !important; padding: 0 12px !important;
+  border: 1px solid rgba(127,127,127,0.4) !important; border-image: none !important; background: rgba(127,127,127,0.08) !important;
+  color: color-mix(in srgb, var(--asga-fg) 70%, transparent) !important; font-size: 1.2rem; font-weight: 600;
+  text-transform: none !important; letter-spacing: normal !important; cursor: pointer; border-radius: 0 !important;
+}
+.asga-wn-corner button:first-child { border-radius: 7px 0 0 7px !important; }
+.asga-wn-corner button:last-child { border-radius: 0 7px 7px 0 !important; border-left: 0 !important; }
+.asga-wn-corner button.asga-wn-corner-on { background: rgba(255,140,47,0.16) !important; color: #ff8c2f !important; border-color: rgba(255,140,47,0.55) !important; }
+.asga-wn-corner button:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-wn-row { display: flex; align-items: center; gap: 22px; }
+.asga-wn-stage { display: grid; width: 296px; }
+body.asga-active .asga-grid.asga-wn-card {
+  grid-area: 1 / 1; align-self: start; zoom: 0.8706; width: 340px;
+  display: grid; grid-template-columns: 340px; row-gap: 0;
+  visibility: hidden; pointer-events: none;
+}
+body.asga-active .asga-grid.asga-wn-card.asga-wn-on { visibility: visible; }
+/* Unraid's global <button> rule is forced off here the way the modal
+   buttons force it (see .asga-modal-btn) */
+.asga-wn-arrow {
+  box-sizing: border-box; width: 42px; height: 42px; min-width: 0 !important; margin: 0 !important; padding: 0 !important;
+  border-radius: 50%; border: 1px solid rgba(127,127,127,0.4); background: rgba(28,28,28,0.9);
+  color: var(--asga-fg); font-size: 2rem; line-height: 1; text-transform: none !important; letter-spacing: normal; cursor: pointer; flex: none;
+}
+.asga-wn-arrow:hover { border-color: #ff8c2f; color: #ff8c2f; background: rgba(28,28,28,0.9); }
+.asga-wn-arrow:focus-visible, .asga-wn-dots button:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-wn-dots { display: flex; gap: 7px; justify-content: center; }
+.asga-wn-dots button {
+  box-sizing: border-box; width: 7px; height: 7px; min-width: 0 !important; margin: 0 !important; padding: 0 !important;
+  border: 0; border-radius: 50%; background: rgba(127,127,127,0.45); cursor: pointer; transition: width 0.15s ease;
+}
+.asga-wn-dots button.asga-wn-dot-on { width: 20px; border-radius: 4px; background: #ff8c2f; }
+.asga-wn-foot { align-items: center; border-top: 1px solid rgba(127,127,127,0.28); padding: 16px 20px; }
+.asga-wn-hint { margin-right: auto; display: flex; align-items: center; gap: 6px; font-size: 1.25rem; line-height: 1.4;
+  color: color-mix(in srgb, var(--asga-fg) 62%, transparent); }
+.asga-wn-gear { display: inline-flex; flex: none; color: #ff8c2f; }
+.asga-wn-gear svg { width: 15px; height: 15px; fill: currentColor; }
+.asga-wn-use { white-space: nowrap; }
+.asga-modal .asga-wn-use:disabled,
+.asga-modal .asga-wn-use:disabled:hover { opacity: 0.55; cursor: default; background: rgba(127,127,127,0.10); border-color: rgba(127, 127, 127, 0.3); color: var(--asga-fg); }
+@media (max-width: 560px) {
+  .asga-wn-row { gap: 8px; }
+  .asga-wn-foot { flex-wrap: wrap; }
+  .asga-wn-hint { flex-basis: 100%; }
+}
 
 .asga-lb-img { max-width: 92vw; max-height: 88vh; object-fit: contain; border-radius: 6px; box-shadow: 0 10px 50px rgba(0,0,0,0.6); }
 .asga-lb-close {
@@ -2765,3 +2874,489 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
 }
 .ghstars-topbar-label { color: #f0a500; }
 .ghstars-topbar-x { position: absolute; right: 10px; cursor: pointer; color: #d9534f; }
+
+/* ======================================================================
+   Card themes. Nine designs for the app cards, chosen in Settings. Every
+   class below is prefixed ct- and every rule is scoped under .asga-ct, so
+   nothing here can reach Community Applications' or Unraid's own markup.
+   The tile is still div.asga-tile (tileClick and the repainters find it by
+   that); .asga-ct is what marks it as a themed one.
+   ====================================================================== */
+/* The accent and its ink are set on the grid by inject.js (system default or
+   the reader's colour). Only the cards read them. */
+/* Per-theme surfaces, taken from Unraid's own theme files. Black is the
+   default for any theme class this does not know. */
+body.asga-active .asga-ct { --ct-card: #262626; --ct-sunk: #171515; --ct-hi: #303030; --ct-text: #f2f2f2; --ct-grn: #1f8a4c; }
+html.Theme--white body.asga-active .asga-ct { --ct-card: #ffffff; --ct-sunk: #ecebea; --ct-hi: #f7f7f7; --ct-text: #1d1b1b; }
+html.Theme--azure body.asga-active .asga-ct { --ct-card: #f8f7f9; --ct-sunk: #e4e1e7; --ct-hi: #fdfdfe; --ct-text: #606e7f; }
+html.Theme--gray body.asga-active .asga-ct { --ct-card: #121510; --ct-sunk: #0b0d0a; --ct-hi: #1b1f19; --ct-text: #606e7f; }
+body.asga-active .asga-ct {
+  --ct-fg: var(--ct-text);
+  --ct-mut: color-mix(in srgb, var(--ct-text) 60%, var(--ct-card));
+  --ct-line: color-mix(in srgb, var(--ct-text) 15%, transparent);
+}
+/* The grid: five bands per themed card on a shared subgrid, so every band
+   lines up across a row. The classic card spans three. */
+body.asga-active .asga-grid.asga-grid-ct { row-gap: 18px; }
+/* The tile itself: undo the classic card's chrome, then each design adds its own. */
+body.asga-active .asga-tile.asga-ct {
+  display: grid; grid-template-rows: subgrid; grid-row: span 5; row-gap: 0;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative; min-width: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: none;
+  overflow: visible; transition: none; cursor: pointer;
+  color: var(--ct-fg); font-family: clear-sans, sans-serif; font-size: 1.3rem; line-height: 1.4;
+  overflow-wrap: normal; word-break: normal;
+}
+body.asga-active .asga-tile.asga-ct:hover { border-color: transparent; }
+body.asga-active .asga-grid .asga-ct > * { min-width: 0; padding-left: 0; padding-right: 0; }
+body.asga-active .asga-ct *, body.asga-active .asga-ct *::before, body.asga-active .asga-ct *::after { box-sizing: content-box; }
+body.asga-active .asga-ct img { display: block; }
+body.asga-active .asga-ct svg { max-width: none; }
+@keyframes asga-ct-mq { 0%, 12% { transform: translateX(0); } 88%, 100% { transform: translateX(calc(-1 * var(--ct-ov))); } }
+body.asga-active .asga-ct .ct-c3 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+body.asga-active .asga-ct .ct-nm2 { height: 2.4em; line-height: 1.2; display: flex; align-items: center; min-width: 0; }
+body.asga-active .asga-ct .ct-nm2 > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+body.asga-active .asga-ct .ct-ic { width: var(--ct-isz); height: var(--ct-isz); object-fit: contain; flex: none; }
+body.asga-active .asga-ct .ct-mono { display: grid; place-items: center; font: 700 calc(var(--ct-isz) * .5)/1 clear-sans; color: #fff; border-radius: 22%; background: linear-gradient(160deg, rgb(var(--ct-tone)), color-mix(in srgb, rgb(var(--ct-tone)) 55%, #000)); }
+body.asga-active .asga-ct .ct-av { width: 16px; height: 16px; border-radius: 50%; object-fit: cover; flex: none; }
+body.asga-active .asga-ct .ct-kind { width: 14px; height: 14px; flex: none; }
+body.asga-active .asga-ct .ct-ln { display: flex; gap: 6px; align-items: center; min-width: 0; height: 20px; white-space: nowrap; }
+body.asga-active .asga-ct .ct-ln .ct-t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+body.asga-active .asga-ct .ct-ln .ct-rep { color: var(--ct-mut); flex: none; }
+body.asga-active .asga-ct .ct-ln .ct-cm { color: var(--ct-mut); }
+body.asga-active .asga-ct .ct-ln b { font-weight: 700; color: var(--ct-fg); }
+body.asga-active .asga-ct .ct-cico { width: 15px; height: 15px; flex: none; color: var(--ct-cc); }
+body.asga-active .asga-ct .ct-tsym { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.45), transparent 50%), var(--ct-cc); box-shadow: 0 0 0 1.5px rgba(255,255,255,.75), 0 1px 2px rgba(0,0,0,.35); }
+body.asga-active .asga-ct .ct-tsym svg { width: 13px; height: 13px; color: #fff; }
+body.asga-active .asga-ct .ct-fl { font-size: 1rem; font-weight: 700; padding: 0 6px; border-radius: 4px; white-space: nowrap; line-height: 1.6; flex: none; font-style: normal; letter-spacing: 0; text-transform: none; }
+body.asga-active .asga-ct .ct-fl.ct-of { color: #5cbf73; background: rgba(92,191,115,.16); }
+body.asga-active .asga-ct .ct-fl.ct-ur { color: var(--asga-card-accent); background: color-mix(in srgb, var(--asga-card-accent) 16%, transparent); }
+body.asga-active .asga-ct .ct-fl.ct-bt,
+body.asga-active .asga-ct .ct-fl.ct-pv { color: #f0a500; background: rgba(240,165,0,.16); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-of { color: #23743a; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-ur { color: #b04700; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-bt,
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-pv { color: #8a5d00; }
+body.asga-active .asga-ct .ct-onDark .ct-fl.ct-of { color: #8fe3a4 !important; background: rgba(0,0,0,.35); }
+body.asga-active .asga-ct .ct-onDark .ct-fl.ct-ur { color: #ffb57a !important; background: rgba(0,0,0,.35); }
+body.asga-active .asga-ct .ct-onDark .ct-fl.ct-bt,
+body.asga-active .asga-ct .ct-onDark .ct-fl.ct-pv { color: #ffd166 !important; background: rgba(0,0,0,.35); }
+body.asga-active .asga-ct .ct-star { width: 10px; height: 10px; vertical-align: -1px; }
+body.asga-active .asga-ct .ct-btns { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5px; }
+body.asga-active .asga-ct .ct-btn { height: 30px; display: grid; place-items: center; font-size: 1.2rem; border-radius: 6px; background: color-mix(in srgb, var(--ct-fg) 9%, transparent); color: var(--ct-fg); white-space: nowrap; cursor: pointer; padding: 0 6px; overflow: hidden; }
+body.asga-active .asga-ct .ct-btn:hover { background: color-mix(in srgb, var(--ct-fg) 16%, transparent); }
+body.asga-active .asga-ct .ct-btn.ct-go { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); font-weight: 700; }
+body.asga-active .asga-ct .ct-btn.ct-go:hover { background: color-mix(in srgb, var(--asga-card-accent) 86%, #000); }
+body.asga-active .asga-ct .ct-btn.ct-done { background: transparent; box-shadow: inset 0 0 0 1.5px #5cbf73; color: #5cbf73; font-weight: 700; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.ct-done { color: #23743a; box-shadow: inset 0 0 0 1.5px #23743a; }
+body.asga-active .asga-ct.ct-md { border-radius: 16px; background: radial-gradient(120% 60% at 50% 0%, color-mix(in srgb, rgb(var(--ct-tone)) 22%, transparent), transparent 62%), var(--ct-card); box-shadow: inset 0 0 0 1px var(--ct-line); overflow: hidden; }
+body.asga-active .asga-ct .ct-ribbon { width: 64px; height: 54px; position: relative; }
+body.asga-active .asga-ct .ct-ribbon::before,
+body.asga-active .asga-ct .ct-ribbon::after { content: ''; position: absolute; top: 0; width: 34px; height: 62px; background: repeating-linear-gradient(90deg, rgb(var(--ct-tone)) 0 8px, #f2f2f2 8px 11px, var(--ct-rib2, color-mix(in srgb, rgb(var(--ct-tone)) 50%, #000)) 11px 19px, #f2f2f2 19px 22px, rgb(var(--ct-tone)) 22px 34px); }
+body.asga-active .asga-ct .ct-ribbon::before { left: 2px; transform: skewX(14deg); }
+body.asga-active .asga-ct .ct-ribbon::after { right: 2px; transform: skewX(-14deg); }
+body.asga-active .asga-ct .ct-clasp { position: absolute; z-index: 2; left: 50%; top: 24px; transform: translateX(-50%); padding: 3px 8px 2px; border-radius: 3px; font: 800 1rem/1 clear-sans, sans-serif; letter-spacing: .1em; color: #1d1b1b; background: linear-gradient(180deg, #fff3c4, #d9b44a 50%, #b8932f 52%, #f1d98a); box-shadow: 0 0 0 1.5px #1d1b1b, 0 1px 3px rgba(0,0,0,.45); white-space: nowrap; }
+body.asga-active .asga-ct .ct-clasp.ct-upd { background: linear-gradient(180deg, #fff, #cfcfcf 50%, #a9a9a9 52%, #eee); }
+body.asga-active .asga-ct .ct-disc { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; position: relative; z-index: 1; background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.7), transparent 45%), var(--ct-tier); box-shadow: 0 3px 6px rgba(0,0,0,.35); }
+body.asga-active .asga-ct .ct-disc::before { content: ''; position: absolute; inset: 6px; border-radius: 50%; background: #1d1b1b; box-shadow: inset 0 0 0 2px rgba(255,255,255,.12); }
+body.asga-active .asga-ct .ct-disc > * { position: relative; }
+body.asga-active .asga-ct:hover .ct-disc { transform: rotateY(360deg); transition: transform 2.2s cubic-bezier(.3,.6,.2,1); }
+body.asga-active .asga-ct .ct-tier { font: 800 1.05rem/16px clear-sans, sans-serif; letter-spacing: .12em; color: var(--ct-tierc); white-space: nowrap; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-tier { color: color-mix(in srgb, var(--ct-tierc) 50%, #000); }
+body.asga-active .asga-ct .ct-kc { display: flex; gap: 5px; align-items: center; height: 22px; font-size: 1.1rem; color: var(--ct-mut); white-space: nowrap; }
+body.asga-active .asga-ct.ct-B1 .ct-h { padding: 0 14px; display: grid; justify-items: center; grid-template-rows: 54px 84px 16px auto 22px; text-align: center; }
+body.asga-active .asga-ct.ct-B1 .ct-nm2,
+body.asga-active .asga-ct.ct-B2 .ct-nm2 { font-size: 1.7rem; font-weight: 700; justify-content: center; width: 100%; margin-top: 4px; }
+body.asga-active .asga-ct.ct-B1 .ct-nm2 > span { text-align: center; }
+body.asga-active .asga-ct.ct-B1 .ct-b { padding: 6px 14px 0; font-size: 1.15rem; display: grid; justify-items: center; }
+body.asga-active .asga-ct.ct-B1 .ct-b > * { max-width: 100%; }
+body.asga-active .asga-ct.ct-B1 .ct-d { padding: 8px 16px 12px; font-size: 1.25rem; line-height: 1.45; text-align: center; }
+body.asga-active .asga-ct .ct-strip { background: var(--ct-sunk); border-top: 1px solid var(--ct-line); border-bottom: 1px solid var(--ct-line); display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+body.asga-active .asga-ct .ct-strip > div { height: 62px; box-sizing: border-box; display: grid; justify-items: center; align-content: center; gap: 1px; min-width: 0; position: relative; }
+body.asga-active .asga-ct .ct-strip > div + div { border-left: 1px solid var(--ct-line); }
+body.asga-active .asga-ct .ct-strip > div::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--ct-c); }
+body.asga-active .asga-ct .ct-strip svg { width: 15px; height: 15px; color: var(--ct-c); }
+body.asga-active .asga-ct .ct-strip b { font-size: 1.35rem; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+body.asga-active .asga-ct .ct-strip small { font-size: .95rem; color: var(--ct-mut); white-space: nowrap; }
+body.asga-active .asga-ct.ct-B1 .ct-x,
+body.asga-active .asga-ct.ct-B2 .ct-x { padding: 12px 12px 13px; }
+body.asga-active .asga-ct.ct-B2 .ct-h { padding: 0 14px 0 12px; display: grid; grid-template-columns: 84px minmax(0,1fr); grid-template-rows: 40px 84px; column-gap: 12px; }
+body.asga-active .asga-ct.ct-B2 .ct-hang { grid-column: 1; grid-row: 1 / 3; display: grid; grid-template-rows: 40px 84px; justify-items: center; position: relative; }
+body.asga-active .asga-ct.ct-B2 .ct-hang .ct-ribbon { height: 40px; }
+body.asga-active .asga-ct.ct-B2 .ct-hang .ct-ribbon::before,
+body.asga-active .asga-ct.ct-B2 .ct-hang .ct-ribbon::after { height: 48px; }
+body.asga-active .asga-ct.ct-B2 .ct-clasp { top: 14px; }
+body.asga-active .asga-ct.ct-B2 .ct-side { grid-column: 2; grid-row: 2; display: grid; align-content: center; min-width: 0; }
+body.asga-active .asga-ct.ct-B2 .ct-nm2 { justify-content: flex-start; margin-top: 0; }
+body.asga-active .asga-ct.ct-B2 .ct-side .ct-tier { line-height: 16px; }
+body.asga-active .asga-ct.ct-B2 .ct-b { padding: 10px 14px 0; font-size: 1.15rem; }
+body.asga-active .asga-ct.ct-B2 .ct-d { padding: 8px 14px 12px; font-size: 1.25rem; line-height: 1.45; }
+body.asga-active .asga-ct .ct-medrows { background: var(--ct-sunk); border-top: 1px solid var(--ct-line); border-bottom: 1px solid var(--ct-line); padding: 4px 14px; }
+body.asga-active .asga-ct .ct-medrows > div { height: 27px; display: grid; grid-template-columns: 22px minmax(0,1fr) auto; gap: 9px; align-items: center; font-size: 1.2rem; }
+body.asga-active .asga-ct .ct-medrows > div + div { border-top: 1px dashed var(--ct-line); }
+body.asga-active .asga-ct .ct-medrows .ct-ri { width: 22px; height: 9px; border-radius: 1px; background: repeating-linear-gradient(90deg, var(--ct-c) 0 5px, #f2f2f2 5px 7px, var(--ct-c) 7px 15px, #f2f2f2 15px 17px, var(--ct-c) 17px 22px); box-shadow: 0 0 0 1px rgba(0,0,0,.25); }
+body.asga-active .asga-ct .ct-medrows b { font-size: 1.35rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
+body.asga-active .asga-ct.ct-pst { border-radius: 6px; overflow: hidden; background: var(--ct-card); box-shadow: inset 0 0 0 1px var(--ct-line), 0 10px 18px -14px rgba(0,0,0,.6); }
+body.asga-active .asga-ct.ct-C1 .ct-h { color: #fff; display: grid; grid-template-rows: 24px 46px 82px auto 20px; justify-items: center; padding: 0 10px 10px; position: relative; background: radial-gradient(90% 60% at 50% 46%, color-mix(in srgb, rgb(var(--ct-tone)) 80%, #fff 8%), transparent 70%), linear-gradient(180deg, #0f0d0d 0%, color-mix(in srgb, rgb(var(--ct-tone)) 50%, #000) 55%, #0f0d0d 100%); }
+body.asga-active .asga-ct .ct-ptop { width: calc(100% + 20px); display: flex; justify-content: space-between; align-items: center; padding: 0 10px; box-sizing: border-box; font-size: .95rem; font-weight: 700; letter-spacing: .18em; text-transform: uppercase; color: rgba(255,255,255,.72); }
+body.asga-active .asga-ct .ct-laurels { display: flex; gap: 10px; align-items: center; justify-content: center; height: 46px; }
+body.asga-active .asga-ct .ct-laurel { display: flex; align-items: center; gap: 3px; color: #f4d27a; }
+body.asga-active .asga-ct .ct-laurel svg { width: 13px; height: 30px; flex: none; }
+body.asga-active .asga-ct .ct-laurel div { display: grid; justify-items: center; line-height: 1.05; text-align: center; }
+body.asga-active .asga-ct .ct-laurel b { font-size: 1.25rem; letter-spacing: .02em; white-space: nowrap; }
+body.asga-active .asga-ct .ct-laurel small { font-size: .72rem; letter-spacing: .14em; white-space: nowrap; }
+body.asga-active .asga-ct .ct-laurel.ct-dim { color: rgba(255,255,255,.55); }
+body.asga-active .asga-ct.ct-C1 .ct-pic { display: grid; place-items: center; }
+body.asga-active .asga-ct.ct-C1 .ct-pic .ct-ic { filter: drop-shadow(0 6px 10px rgba(0,0,0,.55)); }
+body.asga-active .asga-ct .ct-ttl { font-size: 2rem; font-weight: 700; text-transform: uppercase; line-height: 1.2; height: 1.2em; overflow: hidden; width: 100%; display: flex; align-items: center; justify-content: center; text-align: center; text-shadow: 0 2px 8px rgba(0,0,0,.6); }
+body.asga-active .asga-ct .ct-ttl > span { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.asga-active .asga-ct .ct-ttl.ct-long { justify-content: flex-start; }
+body.asga-active .asga-ct:hover .ct-ttl.ct-long > span { overflow: visible; text-overflow: clip; max-width: none; animation: asga-ct-mq var(--ct-dur, 6s) linear .4s infinite alternate; }
+body.asga-active .asga-ct .ct-prod { font-size: .95rem; letter-spacing: .2em; text-transform: uppercase; color: rgba(255,255,255,.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; display: flex; align-items: center; }
+body.asga-active .asga-ct.ct-pst .ct-b { padding: 10px 12px 0; font-size: 1.15rem; }
+body.asga-active .asga-ct.ct-pst .ct-lbl { font-size: .9rem; letter-spacing: .14em; text-transform: uppercase; color: var(--ct-mut); flex: none; width: 44px; }
+body.asga-active .asga-ct.ct-pst .ct-d { padding: 7px 12px 10px; font-size: 1.25rem; line-height: 1.45; font-style: italic; }
+body.asga-active .asga-ct.ct-pst .ct-f { padding: 0 12px; }
+body.asga-active .asga-ct .ct-bill { height: 46px; border-top: 1px solid var(--ct-line); border-bottom: 1px solid var(--ct-line); display: grid; grid-template-columns: auto minmax(0,1fr); gap: 10px; align-items: center; }
+body.asga-active .asga-ct .ct-bill .ct-rt { width: 36px; height: 34px; box-sizing: border-box; border: 1.5px solid var(--ct-fg); display: grid; place-items: center; align-content: center; line-height: 1; }
+body.asga-active .asga-ct .ct-bill .ct-rt b { font-size: 1.5rem; }
+body.asga-active .asga-ct .ct-bill .ct-rt small { font-size: .6rem; letter-spacing: .08em; }
+body.asga-active .asga-ct .ct-bill .ct-rt.ct-none { border-color: transparent; }
+body.asga-active .asga-ct .ct-bill .ct-lines { font-size: 1rem; letter-spacing: .1em; text-transform: uppercase; color: var(--ct-mut); line-height: 1.6; text-align: center; min-width: 0; }
+body.asga-active .asga-ct .ct-bill .ct-lines > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.asga-active .asga-ct .ct-bill .ct-lines b { color: var(--ct-fg); letter-spacing: .04em; }
+body.asga-active .asga-ct.ct-pst .ct-x { padding: 10px 12px 12px; }
+body.asga-active .asga-ct.ct-E { background: var(--ct-card); color: var(--ct-fg); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ct-fg) 55%, transparent); padding: 0 12px; }
+body.asga-active .asga-ct.ct-E .ct-h { padding: 10px 56px 6px 0; display: grid; grid-template-columns: minmax(0,1fr) 64px; grid-template-rows: auto 22px; gap: 4px 8px; align-items: center; border-bottom: 6px solid var(--ct-fg); }
+body.asga-active .asga-ct.ct-E .ct-nm2 { font-size: 2.1rem; font-weight: 700; letter-spacing: -.03em; line-height: 1.05; height: 2.1em; }
+body.asga-active .asga-ct.ct-E .ct-serv { grid-column: 1 / -1; display: flex; gap: 6px; align-items: center; font-size: 1.2rem; white-space: nowrap; overflow: hidden; }
+body.asga-active .asga-ct.ct-E .ct-b { padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 35%, transparent); font-size: 1.2rem; }
+body.asga-active .asga-ct.ct-E .ct-b .ct-ln .ct-rep,
+body.asga-active .asga-ct.ct-E .ct-b .ct-ln .ct-cm { color: var(--ct-fg); opacity: .8; }
+body.asga-active .asga-ct.ct-E .ct-d { padding: 7px 0 8px; border-bottom: 3px solid var(--ct-fg); font-size: 1.25rem; line-height: 1.45; }
+body.asga-active .asga-ct.ct-E .ct-hd { height: 22px; display: flex; justify-content: space-between; align-items: center; font-size: 1.05rem; font-weight: 700; border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 35%, transparent); }
+body.asga-active .asga-ct.ct-E .ct-fr { height: 28px; display: grid; grid-template-columns: minmax(0,1fr) auto 44px; gap: 8px; align-items: center; border-bottom: 1px solid color-mix(in srgb, var(--ct-fg) 35%, transparent); font-size: 1.3rem; }
+body.asga-active .asga-ct.ct-E .ct-fr b { font-weight: 700; }
+body.asga-active .asga-ct.ct-E .ct-fr span { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+body.asga-active .asga-ct.ct-E .ct-meter { height: 6px; background: color-mix(in srgb, var(--ct-fg) 14%, transparent); position: relative; }
+body.asga-active .asga-ct.ct-E .ct-meter.ct-nil { background: transparent; }
+body.asga-active .asga-ct.ct-E .ct-meter .ct-mi { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ct-fg); }
+body.asga-active .asga-ct.ct-E .ct-x { padding: 10px 0 12px; border-top: 6px solid var(--ct-fg); }
+body.asga-active .asga-ct.ct-E .ct-btn { border-radius: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--ct-fg); font-weight: 700; }
+body.asga-active .asga-ct.ct-E .ct-btn:hover { background: var(--ct-fg); color: var(--ct-card); }
+body.asga-active .asga-ct.ct-E .ct-btn.ct-go { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); box-shadow: none; }
+body.asga-active .asga-ct.ct-E .ct-btn.ct-done { box-shadow: inset 0 0 0 1.5px #5cbf73; }
+body.asga-active .asga-ct .ct-na { opacity: .62; font-weight: 400; font-style: italic; }
+body.asga-active .asga-ct .ct-rays { background: radial-gradient(circle at 50% 52%, rgba(255,255,255,.6), transparent 58%), repeating-conic-gradient(from 0deg at 50% 52%, color-mix(in srgb, rgb(var(--ct-tone)) 24%, #fff) 0 9deg, color-mix(in srgb, rgb(var(--ct-tone)) 46%, #fff) 9deg 18deg); }
+body.asga-active .asga-ct.ct-tc { border-radius: 15px; padding: 7px 7px 0; background: linear-gradient(155deg, color-mix(in srgb, rgb(var(--ct-tone)) 78%, #fff), color-mix(in srgb, rgb(var(--ct-tone)) 50%, #000)); box-shadow: 0 0 0 2px #d8d5cd, 0 0 0 3px rgba(0,0,0,.55), 0 12px 18px -14px rgba(0,0,0,.65); transition: transform .25s cubic-bezier(.2,.8,.2,1); cursor: pointer; }
+body.asga-active .asga-ct.ct-tc:hover { transform: translateY(-3px); }
+body.asga-active .asga-ct.ct-tc .ct-foil { position: absolute; z-index: 2; font: 800 1.05rem/1 clear-sans, sans-serif; letter-spacing: .1em; padding: 5px 7px 4px; border-radius: 3px; color: #1d1b1b; background: linear-gradient(135deg, #fff6c9, #e6c560 45%, #fff6c9 55%, #b8932f); box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-upd { background: linear-gradient(135deg, #fff, #c9c9c9 45%, #fff 55%, #9a9a9a); }
+body.asga-active .asga-ct.ct-tc .ct-sheen { position: absolute; inset: 0; pointer-events: none; opacity: 0; background: linear-gradient(115deg, transparent 20%, rgba(255,255,255,.55) 40%, rgba(255,255,255,0) 55%); background-size: 250% 100%; background-position: 120% 0; transition: background-position .9s ease, opacity .2s; }
+body.asga-active .asga-ct.ct-tc:hover .ct-sheen { opacity: 1; background-position: -40% 0; }
+body.asga-active .asga-ct .ct-stg { font-size: .95rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+body.asga-active .asga-ct .ct-nb { display: grid; grid-template-columns: minmax(0,1fr) 100px; gap: 6px; align-items: baseline; }
+body.asga-active .asga-ct .ct-hp { display: flex; align-items: baseline; justify-content: flex-end; gap: 4px; white-space: nowrap; }
+body.asga-active .asga-ct .ct-hp small { font-size: .8rem; font-weight: 700; letter-spacing: .12em; }
+body.asga-active .asga-ct .ct-hp b { font-size: 1.8rem; line-height: 1; }
+body.asga-active .asga-ct .ct-hp b.ct-na { font-size: 1.2rem; }
+body.asga-active .asga-ct .ct-hp .ct-tsym { align-self: center; margin-left: 2px; }
+body.asga-active .asga-ct .ct-abil { height: 100%; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 7px; align-items: start; font-size: 1.2rem; line-height: 1.45; }
+body.asga-active .asga-ct .ct-abil .ct-tag { font-size: .85rem; font-weight: 700; letter-spacing: .1em; color: #fff; background: #c7392f; padding: 2px 5px 1px; border-radius: 3px; margin-top: 2px; }
+body.asga-active .asga-ct .ct-atk { height: 36px; display: grid; grid-template-columns: 22px minmax(0,1fr) auto; gap: 8px; align-items: baseline; }
+body.asga-active .asga-ct .ct-atk + .ct-atk { border-top: 1px dashed var(--ct-line); }
+body.asga-active .asga-ct .ct-atk .ct-cost { align-self: center; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.5), transparent 50%), var(--ct-cc, #8d8d93); box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); }
+body.asga-active .asga-ct .ct-atk .ct-cost svg { width: 12px; height: 12px; color: #fff; }
+body.asga-active .asga-ct .ct-atk .ct-al { font-size: 1.4rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+body.asga-active .asga-ct .ct-atk b { font-size: 2rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; line-height: 1; }
+body.asga-active .asga-ct .ct-atk b .ct-na { font-size: 1.3rem; }
+body.asga-active .asga-ct .ct-wrr { height: 40px; display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); border-top: 1px solid var(--ct-line); }
+body.asga-active .asga-ct .ct-wrr > div { display: grid; align-content: center; justify-items: center; min-width: 0; }
+body.asga-active .asga-ct .ct-wrr > div + div { border-left: 1px solid var(--ct-line); }
+body.asga-active .asga-ct .ct-wrr small { font-size: .85rem; letter-spacing: .1em; text-transform: uppercase; color: var(--ct-mut); white-space: nowrap; }
+body.asga-active .asga-ct .ct-wrr b { font-size: 1.3rem; white-space: nowrap; }
+body.asga-active .asga-ct .ct-coll { height: 26px; display: flex; align-items: center; gap: 5px; padding: 0 5px; font-size: 1.05rem; color: #fff; white-space: nowrap; text-shadow: 0 1px 2px rgba(0,0,0,.5); min-width: 0; }
+body.asga-active .asga-ct .ct-coll .ct-il { font-style: italic; opacity: .85; }
+body.asga-active .asga-ct .ct-coll .ct-av { width: 14px; height: 14px; }
+body.asga-active .asga-ct .ct-coll .ct-t { overflow: hidden; text-overflow: ellipsis; min-width: 0; font-weight: 700; }
+body.asga-active .asga-ct .ct-coll .ct-rep { opacity: .8; flex: none; }
+body.asga-active .asga-ct .ct-coll .ct-kd { margin-left: auto; flex: none; padding-left: 8px; opacity: .85; }
+body.asga-active .asga-ct .ct-coll .ct-star { width: 9px; height: 9px; }
+body.asga-active .asga-ct.ct-A1 .ct-h { position: relative; overflow: hidden; border-radius: 9px; display: grid; grid-template-rows: 20px auto 92px 26px; color: #141212; box-shadow: inset 0 0 0 1px rgba(255,255,255,.35); }
+body.asga-active .asga-ct.ct-A1 .ct-stg { padding: 6px 10px 0; color: rgba(20,18,18,.7); }
+body.asga-active .asga-ct.ct-A1 .ct-nb { padding: 0 8px 0 10px; }
+body.asga-active .asga-ct.ct-A1 .ct-nm2 { font-size: 1.65rem; font-weight: 700; }
+body.asga-active .asga-ct.ct-A1 .ct-hp small { color: rgba(20,18,18,.65); }
+body.asga-active .asga-ct .ct-pic { display: grid; place-items: center; position: relative; }
+body.asga-active .asga-ct .ct-pic .ct-ic { filter: drop-shadow(0 3px 4px rgba(0,0,0,.28)); }
+body.asga-active .asga-ct.ct-A1 .ct-foil { right: 8px; bottom: 6px; }
+body.asga-active .asga-ct .ct-info { display: flex; align-items: center; gap: 6px; padding: 0 9px; font-size: 1.1rem; font-style: italic; white-space: nowrap; overflow: hidden; }
+body.asga-active .asga-ct .ct-info .ct-t { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+body.asga-active .asga-ct .ct-info .ct-cico { width: 14px; height: 14px; }
+body.asga-active .asga-ct.ct-A1 .ct-info { background: rgba(20,18,18,.74); color: #f4f2f0; }
+body.asga-active .asga-ct.ct-A1 .ct-info .ct-cico { color: #fff; }
+body.asga-active .asga-ct.ct-A1 .ct-b,
+body.asga-active .asga-ct.ct-A1 .ct-d,
+body.asga-active .asga-ct.ct-A1 .ct-f,
+body.asga-active .asga-ct.ct-A1 .ct-x .ct-pan { background: var(--ct-card); }
+body.asga-active .asga-ct.ct-A1 .ct-b { margin-top: 7px; border-radius: 9px 9px 0 0; padding: 9px 10px 8px; }
+body.asga-active .asga-ct.ct-A1 .ct-d { padding: 0 10px; border-top: 1px solid var(--ct-line); }
+body.asga-active .asga-ct.ct-A1 .ct-f { padding: 0 10px; }
+body.asga-active .asga-ct.ct-A1 .ct-x { display: grid; grid-template-rows: auto 26px; }
+body.asga-active .asga-ct.ct-A1 .ct-x .ct-pan { border-radius: 0 0 9px 9px; padding: 8px 10px 10px; border-top: 1px solid var(--ct-line); }
+body.asga-active .asga-ct .ct-clasp { top: 18px; padding: 3px 10px 2px; border-radius: 3px; font: 700 1.15rem/1.3 clear-sans, sans-serif; letter-spacing: .08em; color: var(--asga-card-accent-ink); background: var(--asga-card-accent); box-shadow: 0 0 0 2px #1d1b1b, 0 2px 4px rgba(0,0,0,.5); }
+body.asga-active .asga-ct .ct-clasp.ct-upd { background: #f2f2f2; color: #1d1b1b; }
+body.asga-active .asga-ct.ct-B2 .ct-clasp { top: 10px; }
+body.asga-active .asga-ct .ct-stars { height: 18px; display: flex; align-items: center; gap: 4px; font-size: 1.25rem; font-weight: 700; color: var(--ct-tierc); white-space: nowrap; margin-top: 2px; }
+body.asga-active .asga-ct .ct-stars .ct-star { width: 12px; height: 12px; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-stars { color: color-mix(in srgb, var(--ct-tierc) 55%, #000); }
+body.asga-active .asga-ct.ct-B1 .ct-h { grid-template-rows: 54px 84px 20px auto 22px; }
+body.asga-active .asga-ct.ct-cvar .ct-side { padding-right: 26px; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn { position: absolute; z-index: 3; top: 0; right: 0; pointer-events: none; --ct-sc: var(--asga-card-accent); --ct-st: var(--asga-card-accent-ink); }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-upd { --ct-sc: var(--ct-fg); --ct-st: var(--ct-card); }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn b { font-size: 1.05rem; font-weight: 700; letter-spacing: .06em; line-height: 1; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn small { font-size: .95rem; line-height: 1; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade { width: 94px; height: 94px; background: linear-gradient(225deg, var(--ct-sc) 50%, transparent calc(50% + .5px)); color: var(--ct-st); }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade b,
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade small { position: absolute; right: 9px; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade b { top: 10px; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade small { top: 25px; opacity: .85; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-tab { display: grid; justify-items: end; gap: 3px; padding: 8px 12px 8px 14px; border-bottom-left-radius: 14px; background: var(--ct-sc); color: var(--ct-st); box-shadow: -1px 1px 0 color-mix(in srgb, #000 25%, transparent); }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-tab small { opacity: .85; }
+body.asga-active .asga-ct .ct-laurel.ct-dim { color: #f4d27a; }
+body.asga-active .asga-ct .ct-bill .ct-rt small { font-size: .55rem; }
+body.asga-active .asga-ct.ct-D1 { cursor: pointer; }
+body.asga-active .asga-ct.ct-D1 { border-radius: 10px; padding: 12px 16px 0; background: var(--ct-card); box-shadow: inset 0 0 0 1px var(--ct-line); }
+body.asga-active .asga-ct.ct-D1 { --ct-shell: linear-gradient(90deg, #a19e97 0, #c6c3bc 5px, #c0bdb6 calc(100% - 7px), #9b9891 100%); }
+body.asga-active .asga-ct.ct-D1 { --ct-lab: color-mix(in srgb, rgb(var(--ct-tone)) 45%, #121212); }
+body.asga-active .asga-ct.ct-D1 .ct-h,
+body.asga-active .asga-ct.ct-D1 .ct-b,
+body.asga-active .asga-ct.ct-D1 .ct-d { background: var(--ct-shell); padding: 0 12px; }
+body.asga-active .asga-ct.ct-D1 .ct-h { position: relative; border-radius: 7px 0 0 0; padding-top: 7px; }
+body.asga-active .asga-ct.ct-D1 .ct-h::before { content: ''; position: absolute; right: 0; top: 0; width: 24px; height: 24px; background: linear-gradient(225deg, var(--ct-card) 50%, #8f8c85 50%, #b4b1aa calc(50% + 2px), transparent calc(50% + 3px)); }
+body.asga-active .asga-ct.ct-D1 .ct-ridges { height: 12px; margin: 0 26px 8px 2px; background: repeating-linear-gradient(180deg, #d8d5ce 0 1px, #9f9c95 1px 2px, transparent 2px 4px); }
+body.asga-active .asga-ct .ct-lab-t { border-radius: 6px 6px 0 0; overflow: hidden; background: var(--ct-lab); padding-bottom: 7px; }
+body.asga-active .asga-ct .ct-kstrip { height: 24px; display: flex; align-items: center; gap: 6px; padding: 0 8px; color: #fff; font-size: .95rem; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; white-space: nowrap; }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg { margin-left: auto; font: 700 1.05rem/1 clear-sans, sans-serif; letter-spacing: .08em; padding: 3px 7px 2px; border-radius: 3px; background: var(--asga-card-accent); color: var(--asga-card-accent-ink); box-shadow: 0 0 0 1.5px rgba(0,0,0,.4); }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { background: #f2f2f2; color: #1d1b1b; }
+body.asga-active .asga-ct .ct-kstrip .ct-fl { letter-spacing: 0; }
+body.asga-active .asga-ct .ct-art { height: 84px; margin: 0 7px; border-radius: 4px; display: grid; grid-template-columns: 58px minmax(0,1fr); gap: 10px; align-items: center; padding: 0 10px; color: #141212; box-shadow: inset 0 0 0 1px rgba(0,0,0,.2); }
+body.asga-active .asga-ct .ct-art .ct-nm2 { font-size: 1.65rem; font-weight: 800; letter-spacing: -.01em; text-shadow: 0 1px 0 rgba(255,255,255,.7); }
+body.asga-active .asga-ct .ct-art .ct-ic { filter: drop-shadow(0 3px 4px rgba(0,0,0,.3)); }
+body.asga-active .asga-ct .ct-lab-m { height: 100%; box-sizing: border-box; background: var(--ct-lab); padding: 1px 10px 0; color: #fff; font-size: 1.15rem; }
+body.asga-active .asga-ct .ct-lab-b { height: 100%; box-sizing: border-box; background: var(--ct-lab); padding: 5px 10px 10px; color: rgba(255,255,255,.92); font-size: 1.2rem; line-height: 1.42; border-radius: 0 0 6px 6px; }
+body.asga-active .asga-ct .ct-lab-m .ct-ln .ct-rep,
+body.asga-active .asga-ct .ct-lab-m .ct-ln .ct-cm { color: rgba(255,255,255,.72); }
+body.asga-active .asga-ct .ct-lab-m .ct-ln b { color: #fff; }
+body.asga-active .asga-ct.ct-D1 .ct-lab-t,
+body.asga-active .asga-ct.ct-D1 .ct-lab-m,
+body.asga-active .asga-ct.ct-D1 .ct-lab-b { box-shadow: 0 0 0 3px #a4a19a; }
+body.asga-active .asga-ct.ct-D1 .ct-lab-t { box-shadow: 0 0 0 3px #a4a19a, 0 -1px 0 3px #8c8982; }
+body.asga-active .asga-ct.ct-D1 .ct-lab-b { box-shadow: 0 0 0 3px #a4a19a, 0 1px 0 3px #d4d1ca; }
+body.asga-active .asga-ct.ct-D1 .ct-f { display: grid; grid-template-rows: auto 15px; }
+body.asga-active .asga-ct.ct-D1 .ct-sb { background: var(--ct-shell); border-radius: 0 0 7px 7px; padding: 12px 12px 12px; box-shadow: inset 0 -3px 0 rgba(0,0,0,.12); }
+body.asga-active .asga-ct .ct-mold { display: grid; grid-template-columns: 16px repeat(4, minmax(0,1fr)); gap: 4px; align-items: center; height: 34px; }
+body.asga-active .asga-ct .ct-mold .ct-arw { font-size: 1.35rem; color: #8d8a83; text-shadow: 0 1px 0 rgba(255,255,255,.7), 0 -1px 0 rgba(0,0,0,.25); }
+body.asga-active .asga-ct .ct-emb { display: grid; justify-items: center; min-width: 0; color: #4f4c46; text-shadow: 0 1px 0 rgba(255,255,255,.6); }
+body.asga-active .asga-ct .ct-emb b { font-size: 1.2rem; line-height: 1.15; white-space: nowrap; }
+body.asga-active .asga-ct .ct-emb small { font-size: .85rem; letter-spacing: .1em; text-transform: uppercase; line-height: 1.15; white-space: nowrap; }
+body.asga-active .asga-ct .ct-emb .ct-na { font-size: 1.05rem; }
+body.asga-active .asga-ct .ct-pcb { margin: 0 26%; border-radius: 0 0 3px 3px; background: linear-gradient(180deg, #1f4d2a, #2c6a3a); position: relative; box-shadow: 0 2px 3px rgba(0,0,0,.35); }
+body.asga-active .asga-ct .ct-pcb::after { content: ''; position: absolute; left: 6px; right: 6px; top: 3px; bottom: 2px; background: repeating-linear-gradient(90deg, #e2bd55 0 3px, transparent 3px 5px); }
+body.asga-active .asga-ct.ct-D1 .ct-x { padding: 12px 0 14px; }
+body.asga-active .asga-ct.ct-E .ct-fr .ct-na { font-size: 1.15rem; }
+body.asga-active .asga-ct.ct-E .ct-meter.ct-none { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ct-fg) 30%, transparent) 0 3px, transparent 3px 6px); }
+body.asga-active .asga-ct .ct-ib { width: var(--ct-isz); height: var(--ct-isz); flex: none; border-radius: 50%; display: grid; place-items: center; overflow: hidden; background: #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.14), 0 2px 5px rgba(0,0,0,.3); }
+body.asga-active .asga-ct .ct-ib > .ct-ic { width: 66%; height: 66%; filter: none !important; }
+body.asga-active .asga-ct .ct-ib > .ct-mono { width: 100%; height: 100%; border-radius: 50%; font-size: calc(var(--ct-isz) * .44); }
+body.asga-active .asga-ct .ct-ib.ct-full > .ct-ic { width: 100%; height: 100%; object-fit: cover; }
+body.asga-active .asga-ct .ct-stg { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
+body.asga-active .asga-ct .ct-chip { font-size: .9rem; font-weight: 700; letter-spacing: .03em; text-transform: none; padding: 2px 5px 1px; border-radius: 3px; line-height: 1.25; flex: none; }
+body.asga-active .asga-ct .ct-chip.ct-of { background: #2c8a4a; color: #fff; }
+body.asga-active .asga-ct .ct-chip.ct-ur { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); }
+body.asga-active .asga-ct .ct-chip.ct-bt,
+body.asga-active .asga-ct .ct-chip.ct-pv { background: #f0b429; color: #1d1b1b; }
+body.asga-active .asga-ct.ct-E .ct-serv .ct-sv { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+body.asga-active .asga-ct.ct-E .ct-serv .ct-fl { flex: none; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade { width: 108px; height: 108px; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade b { top: 11px; right: 10px; font-size: 1.2rem; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-shade small { top: 29px; right: 10px; font-size: 1.1rem; font-weight: 700; opacity: 1; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-tab b { font-size: 1.2rem; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-tab small { font-size: 1.05rem; font-weight: 700; opacity: 1; }
+body.asga-active .asga-ct.ct-tc .ct-foil { width: 80px; box-sizing: border-box; text-align: center; padding: 5px 0 4px; }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg { width: 84px; flex: none; box-sizing: border-box; text-align: center; padding: 3px 0 2px; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-tab { width: 96px; box-sizing: border-box; justify-items: center; padding: 8px 0 8px 4px; }
+body.asga-active .asga-ct .ct-ib { background: color-mix(in srgb, rgb(var(--ct-tone, 120,120,120)) 16%, #fff); box-shadow: 0 1px 3px rgba(0,0,0,.3); }
+body.asga-active .asga-ct .ct-ib > .ct-ic,
+body.asga-active .asga-ct .ct-ib.ct-full > .ct-ic { width: 100%; height: 100%; object-fit: contain; transform: var(--ct-fit, scale(.7)); }
+body.asga-active .asga-ct .ct-disc .ct-ib { box-shadow: none; }
+body.asga-active .asga-ct.ct-md .ct-disc::before { display: none; }
+body.asga-active .asga-ct .ct-na { opacity: 1; font-style: normal; }
+body.asga-active .asga-ct.ct-A1 .ct-info .ct-cico { color: var(--ct-cc); }
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-upd { background: var(--ct-grn); color: #fff; }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { background: var(--ct-grn); color: #fff; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-upd { --ct-sc: var(--ct-grn); --ct-st: #fff; }
+body.asga-active .asga-ct.ct-B2 .ct-side .ct-tier { height: 16px; }
+body.asga-active .asga-ct .ct-ptop { height: 24px; justify-content: center; color: #fff; letter-spacing: .2em; font-size: 1rem; margin: 0 -10px; width: calc(100% + 20px); }
+body.asga-active .asga-ct .ct-ptop.ct-new { background: var(--ct-red); }
+body.asga-active .asga-ct .ct-ptop.ct-upd { background: var(--ct-grn); }
+body.asga-active .asga-ct.ct-E .ct-h { padding: 0 0 6px; grid-template-columns: minmax(0,1fr); grid-template-rows: 24px 72px auto 22px; justify-items: center; gap: 6px; }
+body.asga-active .asga-ct.ct-E .ct-est { width: calc(100% + 24px); margin: 0 -12px; height: 24px; display: grid; place-items: center; font-size: 1.05rem; font-weight: 700; letter-spacing: .12em; color: #fff; }
+body.asga-active .asga-ct.ct-E .ct-est.ct-new { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); }
+body.asga-active .asga-ct.ct-E .ct-est.ct-upd { background: var(--ct-grn); }
+body.asga-active .asga-ct.ct-E .ct-nm2 { justify-content: center; text-align: center; width: 100%; height: 2.1em; }
+body.asga-active .asga-ct.ct-E .ct-nm2 > span { text-align: center; }
+body.asga-active .asga-ct.ct-E .ct-serv { justify-content: center; width: 100%; }
+body.asga-active .asga-ct.ct-D1 { --ct-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .09 0'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E"); --ct-shell: var(--ct-grain), linear-gradient(90deg, #8f8c85 0, #d2cfc8 4px, #c4c1ba 30%, #bcb9b2 calc(100% - 9px), #96938c calc(100% - 3px), #807d77 100%); }
+body.asga-active .asga-ct.ct-D1 .ct-h,
+body.asga-active .asga-ct.ct-D1 .ct-b,
+body.asga-active .asga-ct.ct-D1 .ct-d { box-shadow: 8px 0 12px -6px rgba(0,0,0,.5), -3px 0 8px -5px rgba(0,0,0,.35); clip-path: inset(-5px -26px -5px -26px); }
+body.asga-active .asga-ct.ct-D1 .ct-sb { box-shadow: inset 0 -4px 0 rgba(0,0,0,.14), inset 0 -5px 0 rgba(255,255,255,.25), 8px 6px 12px -6px rgba(0,0,0,.5), 0 9px 12px -7px rgba(0,0,0,.55); clip-path: inset(-5px -26px -26px -26px); }
+body.asga-active .asga-ct.ct-D1 .ct-ridges { height: 14px; background: repeating-linear-gradient(180deg, #ebe8e1 0 1px, #b7b4ad 1px 2px, #7d7a74 2px 3px, transparent 3px 5px); border-radius: 2px; }
+body.asga-active .asga-ct.ct-D1 .ct-lab-t { box-shadow: 0 0 0 3px #a4a19a, 0 -2px 0 3px #77746e, inset 0 3px 4px -1px rgba(0,0,0,.45); }
+body.asga-active .asga-ct.ct-D1 .ct-lab-b { box-shadow: 0 0 0 3px #a4a19a, 0 2px 0 3px #e2dfd8; }
+body.asga-active .asga-ct.ct-D1 .ct-art { position: relative; }
+body.asga-active .asga-ct.ct-D1 .ct-art::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; background: linear-gradient(112deg, rgba(255,255,255,.42), rgba(255,255,255,0) 36%, rgba(255,255,255,0) 72%, rgba(255,255,255,.14)); }
+body.asga-active .asga-ct.ct-D1 .ct-pcb { box-shadow: inset 0 5px 4px -2px rgba(0,0,0,.6), 0 3px 4px rgba(0,0,0,.4); }
+body.asga-active .asga-ct.ct-D1 .ct-pcb::after { background: repeating-linear-gradient(90deg, #f6db8c 0 1px, #c9982a 1px 3px, transparent 3px 5px); top: 5px; }
+body.asga-active .asga-ct.ct-tc .ct-nb { align-items: center; }
+body.asga-active .asga-ct .ct-ib > .ct-mono { transform: none; }
+body.asga-active .asga-ct .ct-ib { background: color-mix(in srgb, rgb(var(--ct-tone, 120,120,120)) 10%, #fff); box-shadow: inset 0 0 0 1px rgba(0,0,0,.06), 0 1px 3px rgba(0,0,0,.25); }
+body.asga-active .asga-ct .ct-ib > .ct-ic { transform: var(--ct-fit, scale(.62)); }
+body.asga-active .asga-ct .ct-disc .ct-ib { box-shadow: inset 0 0 0 1px rgba(0,0,0,.12); }
+body.asga-active .asga-ct .ct-mono { background: rgb(var(--ct-tone)); }
+body.asga-active .asga-ct .ct-hp .ct-tsym { align-self: baseline; position: relative; top: -4.5px; }
+body.asga-active .asga-ct .ct-abil .ct-tag { background: rgba(255,255,255,.16); color: #f2f2f2; box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-abil .ct-tag { background: rgba(0,0,0,.06); color: #4a4848; box-shadow: inset 0 0 0 1px rgba(0,0,0,.1); }
+body.asga-active .asga-ct .ct-ib > .ct-ic.ct-mono { transform: none; }
+body.asga-active .asga-ct.ct-tc .ct-foil,
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-new { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); font: 700 1.05rem/1 clear-sans, sans-serif; letter-spacing: .08em; padding: 5px 0 4px; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-upd { background: var(--ct-grn); color: #fff; }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg { color: var(--asga-card-accent-ink); }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { color: #fff; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-new { --ct-st: var(--asga-card-accent-ink); }
+body.asga-active .asga-ct.ct-C1 .ct-h { grid-template-rows: 16px 50px 82px auto 20px; }
+body.asga-active .asga-ct .ct-ptop { height: 16px; font-size: .82rem; letter-spacing: .22em; }
+body.asga-active .asga-ct .ct-ptop.ct-new { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); }
+body.asga-active .asga-ct.ct-E .ct-h { padding-top: 10px; grid-template-rows: 20px 72px auto 22px; }
+body.asga-active .asga-ct.ct-E .ct-est { width: 122px; margin: 0; height: 20px; border-radius: 3px; font-size: .9rem; letter-spacing: .1em; text-transform: uppercase; }
+body.asga-active .asga-ct.ct-D1 { --ct-shellc: color-mix(in srgb, rgb(var(--ct-tone)) 68%, #8c8c8c); --ct-sdk: color-mix(in srgb, var(--ct-shellc) 62%, #000); --ct-smd: color-mix(in srgb, var(--ct-shellc) 82%, #000); --ct-slt: color-mix(in srgb, var(--ct-shellc) 62%, #fff); --ct-lab: color-mix(in srgb, rgb(var(--ct-tone)) 12%, #151416); --ct-shell: var(--ct-grain), linear-gradient(90deg, var(--ct-sdk) 0, var(--ct-slt) 4px, var(--ct-shellc) 30%, var(--ct-shellc) calc(100% - 10px), var(--ct-smd) calc(100% - 4px), var(--ct-sdk) 100%); }
+body.asga-active .asga-ct.ct-D1 .ct-h::before { background: linear-gradient(225deg, var(--ct-card) 50%, var(--ct-sdk) 50%, var(--ct-slt) calc(50% + 2px), transparent calc(50% + 3px)); }
+body.asga-active .asga-ct.ct-D1 .ct-ridges { background: repeating-linear-gradient(180deg, var(--ct-slt) 0 1px, var(--ct-shellc) 1px 2px, var(--ct-sdk) 2px 3px, transparent 3px 5px); }
+body.asga-active .asga-ct.ct-D1 .ct-lab-m { box-shadow: 0 0 0 3px var(--ct-smd); }
+body.asga-active .asga-ct.ct-D1 .ct-lab-t { box-shadow: 0 0 0 3px var(--ct-smd), 0 -2px 0 3px var(--ct-sdk), inset 0 3px 4px -1px rgba(0,0,0,.45); }
+body.asga-active .asga-ct.ct-D1 .ct-lab-b { box-shadow: 0 0 0 3px var(--ct-smd), 0 2px 0 3px var(--ct-slt); }
+body.asga-active .asga-ct.ct-D1 .ct-emb,
+body.asga-active .asga-ct.ct-D1 .ct-mold .ct-arw { color: var(--ct-semb, color-mix(in srgb, var(--ct-shellc) 18%, #000)); text-shadow: 0 1px 0 color-mix(in srgb, var(--ct-semb-glow, var(--ct-slt)) 45%, transparent); }
+body.asga-active .asga-ct.ct-D1 .ct-f { display: block; position: relative; }
+body.asga-active .asga-ct.ct-D1 .ct-sb { padding-bottom: 24px; }
+body.asga-active .asga-ct.ct-D1 .ct-pcb { position: absolute; left: 30%; right: 30%; bottom: 0; height: 14px; margin: 0; border-radius: 4px 4px 0 0; background: #0d0d0e; box-shadow: inset 0 4px 5px rgba(0,0,0,.95), 0 -1px 0 var(--ct-sdk), 0 1px 0 var(--ct-slt); }
+body.asga-active .asga-ct.ct-D1 .ct-pcb::after { left: 6px; right: 6px; top: 6px; bottom: 0; background: repeating-linear-gradient(90deg, #f3d488 0 1px, #b88a26 1px 3px, transparent 3px 5px); }
+body.asga-active .asga-ct.ct-tc .ct-foil { width: 122px; }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg { width: 122px; box-sizing: border-box; text-align: center; }
+:is(html.Theme--black, html.Theme--gray) body.asga-active .asga-ct .ct-ib { box-shadow: inset 0 0 0 1px rgba(255,255,255,.16), 0 1px 3px rgba(0,0,0,.4); }
+body.asga-active .asga-ct.ct-tc .ct-foil { text-transform: uppercase; font-style: normal; }
+body.asga-active .asga-ct.ct-tc .ct-info .ct-foil { position: static; margin-left: auto; flex: none; height: 20px; padding: 0; display: grid; place-items: center; box-shadow: none; }
+body.asga-active .asga-ct.ct-D1[data-neutral] { --ct-shellc: #3a3a3f; --ct-ink: #fff; --ct-semb: color-mix(in srgb, #3a3a3f 5%, #fff); --ct-semb-glow: #000; }
+
+/* ---- additions the port needs ---- */
+body.asga-active .asga-ct .ct-fl.ct-xc { color: #ff6b6b; background: rgba(226,40,40,.16); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-xc { color: #b3261e; }
+body.asga-active .asga-ct .ct-chip.ct-xc { background: #c0392b; color: #fff; }
+body.asga-active .asga-ct .ct-na, body.asga-active .asga-ct .ct-nil { opacity: 1; font-style: normal; }
+body.asga-active .asga-ct .ct-avph { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--ct-fg) 14%, transparent); color: var(--ct-mut); }
+body.asga-active .asga-ct .ct-avph svg { width: 11px; height: 11px; }
+body.asga-active .asga-ct .ct-coll .ct-avph { width: 14px; height: 14px; }
+body.asga-active .asga-ct .ct-ib > .asga-icon-fa { width: 100%; height: 100%; display: grid; place-items: center; font-size: calc(var(--ct-isz) * .55); color: #1d1b1b; transform: none; }
+body.asga-active .asga-ct .ct-ri { display: block; }
+body.asga-active .asga-ct .ct-mi { display: block; }
+body.asga-active .asga-ct .ct-meter .ct-mi { position: absolute; left: 0; top: 0; bottom: 0; background: var(--ct-fg); }
+body.asga-active .asga-ct .asga-tile-blocked-note { display: block; font-weight: 700; margin-bottom: 2px; }
+/* Buttons: the same spans the classic card uses (tileClick reads their asga-
+   classes), dressed in the mockup's look. Beats the classic .asga-btn rules. */
+body.asga-active .asga-ct .ct-btn { border: 0; font-size: 1.2rem; font-weight: 400; min-width: 0; transition: background-color .15s ease; }
+body.asga-active .asga-ct .ct-btn.ct-go { font-weight: 700; }
+body.asga-active .asga-ct .ct-btn.asga-pinned { color: #5cbf73; font-weight: 700; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.asga-pinned { color: #23743a; }
+body.asga-active .asga-ct .ct-btn.asga-btn-off, body.asga-active .asga-ct .ct-btn.asga-btn-off:hover { opacity: .4; cursor: not-allowed; background: color-mix(in srgb, var(--ct-fg) 9%, transparent); }
+body.asga-active .asga-ct .ct-btn.ct-go.asga-btn-off, body.asga-active .asga-ct .ct-btn.ct-go.asga-btn-off:hover { background: var(--asga-card-accent); }
+body.asga-active .asga-ct .ct-btn.ct-done, body.asga-active .asga-ct .ct-btn.ct-done:hover { background: transparent; box-shadow: inset 0 0 0 1.5px #5cbf73; color: #5cbf73; font-weight: 700; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.ct-done, :is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.ct-done:hover { color: #23743a; box-shadow: inset 0 0 0 1.5px #23743a; }
+body.asga-active .asga-ct .ct-btn.asga-btn-installed { cursor: default; }
+body.asga-active .asga-ct .ct-btns-short > :last-child { grid-column: span 2; }
+/* Card animations switched off in Settings: the same still cards the
+   reduced-motion block below gives. */
+body.asga-active.asga-motion-off .asga-ct, body.asga-active.asga-motion-off .asga-ct *, body.asga-active.asga-motion-off .asga-ct *::before, body.asga-active.asga-motion-off .asga-ct *::after { transition: none !important; animation: none !important; }
+body.asga-active.asga-motion-off .asga-ct:hover .ct-disc { transform: none; }
+body.asga-active.asga-motion-off .asga-ct.ct-tc:hover { transform: none; }
+body.asga-active.asga-motion-off .asga-ct.ct-tc:hover .ct-sheen { opacity: 0; }
+body.asga-active.asga-motion-off .asga-ct:hover .ct-ttl.ct-long > span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+/* Hover motion is transform and opacity only, and only when allowed. */
+@media (prefers-reduced-motion: reduce) {
+  body.asga-active .asga-ct, body.asga-active .asga-ct *, body.asga-active .asga-ct *::before, body.asga-active .asga-ct *::after { transition: none !important; animation: none !important; }
+  body.asga-active .asga-ct:hover .ct-disc { transform: none; }
+  body.asga-active .asga-ct.ct-tc:hover { transform: none; }
+  body.asga-active .asga-ct:hover .ct-ttl.ct-long > span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+}
+/* Narrow screens: the fixed-width badges shrink a little. */
+@media (max-width: 420px) {
+  body.asga-active .asga-ct .ct-foil, body.asga-active .asga-ct .ct-kstrip .ct-bdg, body.asga-active .asga-ct.ct-E .ct-est { width: 108px; }
+  body.asga-active .asga-ct .ct-btn { font-size: 1.1rem; padding: 0 3px; }
+}
+
+/* ---- Settings drawer: the accent colour picker ---- */
+.asga-settings-pair > .asga-settings-colorrow { display: flex; align-items: center; flex: none; }
+.asga-settings-colorrow[hidden] { display: none; }
+.asga-settings-color { width: 40px; height: 36px; box-sizing: border-box; padding: 0; border: 1px solid rgba(127, 127, 127, 0.4); border-radius: 6px; background: none; cursor: pointer; }
+.asga-settings-hex { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 1.3rem; }
+
+/* ---- card status: NEW, UPDATED, TRENDING, RISING ----
+   One status per card, drawn in each theme's own slot (trading card foil,
+   medal corner, poster banner, cartridge sticker, facts label, classic flag).
+   New is the card accent, Updated green, Trending crimson, Rising violet.
+   New and Updated from before the last visit are quieter; ones since the last
+   visit (ct-fresh) are at full strength. */
+body.asga-active .asga-ct { --ct-hot: #d7263d; --ct-rise: #7c4dff; }
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-hot,
+body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-hot,
+body.asga-active .asga-ct .ct-ptop.ct-hot,
+body.asga-active .asga-ct.ct-E .ct-est.ct-hot { background: var(--ct-hot); color: #fff; }
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-rise,
+body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-rise,
+body.asga-active .asga-ct .ct-ptop.ct-rise,
+body.asga-active .asga-ct.ct-E .ct-est.ct-rise { background: var(--ct-rise); color: #fff; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-hot { --ct-sc: var(--ct-hot); --ct-st: #fff; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-rise { --ct-sc: var(--ct-rise); --ct-st: #fff; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) :is(.ct-new, .ct-upd):not(.ct-fresh) { filter: saturate(.55); }
+body.asga-active .asga-ct :is(.ct-foil, .ct-bdg, .ct-est).ct-fresh { box-shadow: 0 0 0 1.5px rgba(255,255,255,.85), 0 1px 3px rgba(0,0,0,.35); }
+.asga-flag-new { color: #ff8c2f; background: rgba(255, 140, 47, 0.14); border-color: rgba(255, 140, 47, 0.35); }
+.asga-flag-upd { color: #4cc27a; background: rgba(76, 194, 122, 0.14); border-color: rgba(76, 194, 122, 0.35); }
+.asga-flag-hot { color: #ff5a6e; background: rgba(215, 38, 61, 0.16); border-color: rgba(215, 38, 61, 0.45); }
+.asga-flag-rise { color: #a98bff; background: rgba(124, 77, 255, 0.16); border-color: rgba(124, 77, 255, 0.45); }
+.asga-flag-new.asga-flag-fresh { color: #16130f; background: #ff8c2f; border-color: #ff8c2f; }
+.asga-flag-upd.asga-flag-fresh { color: #fff; background: #1f8a4c; border-color: #1f8a4c; }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-hot { color: #b3192e; }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-rise { color: #5b2fd6; }
+/* App name case set in Settings: names print as the setting cased them */
+body.asga-active.asga-names-set .asga-ct .ct-ttl { text-transform: none; }
+/* What's new: the cards show at full brightness, with nothing blurred or
+   shaded over the dialog */
+.asga-modal-ov:has(.asga-wn) { backdrop-filter: none; }
+body.asga-active .asga-wn-stage .asga-grid.asga-wn-card,
+body.asga-active .asga-wn-stage .asga-ct { opacity: 1 !important; filter: none !important; }
+
+/* Status label moved to a corner (theme key ending a or b, picked in the
+   drawer beside Card theme): the design's own label place stays in the
+   layout but empty, so no card changes height. Classic gets the same corner
+   and drops its status flag; its tile carries the colours the corner uses. */
+body.asga-active .asga-ct.ct-lbl :is(.ct-foil, .ct-ptop, .ct-kstrip .ct-bdg, .ct-est) { visibility: hidden; }
+body.asga-active .asga-tile.asga-cl-lbl { --ct-grn: #1f8a4c; --ct-hot: #d7263d; --ct-rise: #7c4dff; --ct-fg: var(--text-color, #f2f2f2); --ct-card: var(--background-color, #1d1b1b); }
+body.asga-active .asga-cl-lbl .ct-cn { font-family: clear-sans, sans-serif; }
+/* the classic strip's facts end where the corner label starts */
+body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-shade) .asga-tile-strip { padding-right: 100px; }
+body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-tab) .asga-tile-strip { padding-right: 112px; }
+/* on the trading card the corner sits on the art panel, which is shorter */
+body.asga-active .asga-ct.ct-A1 .ct-pic > .ct-cn.ct-shade { width: 86px; height: 86px; }
+body.asga-active .asga-ct.ct-A1 .ct-pic > .ct-cn.ct-shade b { top: 9px; right: 8px; font-size: 1.1rem; }
+body.asga-active .asga-ct.ct-A1 .ct-pic > .ct-cn.ct-shade small { top: 25px; right: 8px; font-size: 1rem; }
+

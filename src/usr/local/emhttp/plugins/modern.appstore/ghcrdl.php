@@ -20,7 +20,8 @@ header('Content-Type: application/json');
 error_reporting(E_ALL & ~E_DEPRECATED & ~E_NOTICE);
 ini_set('display_errors', '0');
 
-const CACHE_DIR  = '/tmp/modern.appstore';
+require_once __DIR__ . '/config.php';
+const CACHE_DIR  = GAS_RAM_DIR;
 const CACHE_FILE = CACHE_DIR . '/ghcr_downloads.json';
 const CACHE_MAX  = 4000;
 const TTL_HIT    = 86400;   // a running total; once a day is plenty
