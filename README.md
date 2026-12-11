@@ -22,7 +22,7 @@ Pick a theme in the settings drawer (the gear at the top right of the Apps page)
 | **Movie poster** ![Movie poster](screenshots/theme-movie-poster.png) | **Game cartridge** ![Game cartridge](screenshots/theme-game-cartridge.png) |
 | **App facts** ![App facts](screenshots/theme-app-facts.png) | |
 
-Every theme marks a card as **New** (added in the past 7 days), **Updated** (in the past 7 days), **Trending** (top 5% of stars gained this week) or **Rising** (star pace at least twice its usual), each in its own style. New and Updated show brighter when they happened since your last visit.
+Every theme marks a card as **New** (added in the past 7 days), **Updated** (in the past 7 days), **Trending** (top 5% of stars gained this week) or **Rising** (star pace at least twice its usual), each in its own style. New and Updated get a thin white ring when they happened since your last visit.
 
 ![The settings drawer](screenshots/settings-drawer.png)
 
