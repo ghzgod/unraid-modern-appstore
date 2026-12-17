@@ -31,7 +31,8 @@ if ($_POST) {
         $cardaccent    = $_POST['CARD_ACCENT'] ?? 'system';
         $cardmotion    = $_POST['CARD_MOTION'] ?? 'on';
         $cardnames     = $_POST['CARD_NAMES'] ?? 'theme';
-        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames);
+        $hidelanguages = $_POST['HIDE_LANGUAGES'] ?? [];
+        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames, $hidelanguages);
         gas_write_cron($gas_cron, $scandays);
         $gas_msg = "Settings saved.";
         if (trim($token) === '') {
@@ -53,6 +54,7 @@ $scandays      = $cfg['scandays'];
 $defsort       = $cfg['defaultsort'];
 $cardsperrow   = $cfg['cardsperrow'];
 $hideincompatible = $cfg['hideincompatible'];
+$hidelanguages = ($cfg['hidelanguages'] === '') ? [] : explode(',', $cfg['hidelanguages']);
 $cardtheme     = $cfg['cardtheme'];
 // the picker shows the design and where its status label sits: its own
 // place (''), a shaded corner (a) or a corner tab (b)
@@ -240,6 +242,13 @@ _(Hide incompatible apps)_:
   </select>
 
 > Community Applications marks a few dozen templates as not compatible with this Unraid version, and the grid shows them with a red Not compatible badge and no working Install. Yes drops them from every list except Installed Apps, the same as CA's own setting.
+
+_(Hide apps written in)_:
+: <?php foreach (gas_languages() as $code => $label): ?>
+  <label style="display:inline-block;min-width:240px;margin-right:12px;"><input type="checkbox" name="HIDE_LANGUAGES[]" value="<?= $code ?>"<?= in_array($code, $hidelanguages, true) ? ' checked' : '' ?>> <?= htmlspecialchars($label) ?></label>
+  <?php endforeach; ?>
+
+> Hides apps whose name and description are written in the languages you tick, from every list except Installed Apps. It reads only the text on the card, so an app with an English description but a foreign interface still shows. Cyrillic covers Russian, Ukrainian, Bulgarian and the like. The Unraid language packs are never hidden. Nothing is ticked by default.
 
 _(Database directory)_:
 : <input type="text" name="DATA_DIR" value="<?= htmlspecialchars($datadir) ?>" style="width:520px;max-width:90%;" spellcheck="false">
