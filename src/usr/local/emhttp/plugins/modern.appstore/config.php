@@ -114,7 +114,36 @@ function gas_card_accent($v) {
     return preg_match('/^[0-9a-f]{6}$/', $v) ? $v : 'system';
 }
 
-function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanDays, $defaultSort, $cardsPerRow = 5, $hideIncompatible = 'no', $cardTheme = 'classic', $cardAccent = 'system', $cardMotion = 'on', $cardNames = 'theme') {
+// The languages the grid can hide apps for, code => label. The detector in
+// inject.js knows exactly these codes; the settings page and the Apps page's
+// panel both read this list, so a language is added in one place and every
+// surface offers it.
+function gas_languages() {
+    return [
+        'zh' => 'Chinese',
+        'ja' => 'Japanese',
+        'ko' => 'Korean',
+        'ru' => 'Cyrillic',
+        'ar' => 'Arabic',
+        'de' => 'German',
+        'fr' => 'French',
+        'es' => 'Spanish',
+        'pt' => 'Portuguese',
+        'it' => 'Italian',
+        'nl' => 'Dutch',
+    ];
+}
+
+// Accepts the comma list the cfg stores or an array of codes (a checkbox
+// group posts one) and returns the known codes only, in the list's own order,
+// so the same choice never reads as two different settings.
+function gas_hide_languages($v) {
+    $codes = is_array($v) ? $v : explode(',', (string)$v);
+    $codes = array_map(function ($c) { return strtolower(trim((string)$c)); }, $codes);
+    return implode(',', array_values(array_intersect(array_keys(gas_languages()), $codes)));
+}
+
+function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanDays, $defaultSort, $cardsPerRow = 5, $hideIncompatible = 'no', $cardTheme = 'classic', $cardAccent = 'system', $cardMotion = 'on', $cardNames = 'theme', $hideLanguages = '') {
     $token   = str_replace(["\"", "\n", "\r"], "", $token);
     $datadir = rtrim(str_replace(["\"", "\n", "\r"], "", $datadir), '/');
     $datadir = gas_data_dir(['DATA_DIR' => $datadir]);
@@ -128,7 +157,8 @@ function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanD
     $cardAccent = gas_card_accent($cardAccent);
     $cardMotion = ($cardMotion === 'off') ? 'off' : 'on';
     $cardNames = gas_card_names($cardNames);
-    $out = "TOKEN=\"$token\"\nSERVICE=\"$service\"\nNOTIFICATIONS=\"$notifications\"\nDATA_DIR=\"$datadir\"\nSCAN_DAYS=\"$scanDays\"\nDEFAULT_SORT=\"$defaultSort\"\nCARDS_PER_ROW=\"$cardsPerRow\"\nHIDE_INCOMPATIBLE=\"$hideIncompatible\"\nCARD_THEME=\"$cardTheme\"\nCARD_ACCENT=\"$cardAccent\"\nCARD_MOTION=\"$cardMotion\"\nCARD_NAMES=\"$cardNames\"\n";
+    $hideLanguages = gas_hide_languages($hideLanguages);
+    $out = "TOKEN=\"$token\"\nSERVICE=\"$service\"\nNOTIFICATIONS=\"$notifications\"\nDATA_DIR=\"$datadir\"\nSCAN_DAYS=\"$scanDays\"\nDEFAULT_SORT=\"$defaultSort\"\nCARDS_PER_ROW=\"$cardsPerRow\"\nHIDE_INCOMPATIBLE=\"$hideIncompatible\"\nCARD_THEME=\"$cardTheme\"\nCARD_ACCENT=\"$cardAccent\"\nCARD_MOTION=\"$cardMotion\"\nCARD_NAMES=\"$cardNames\"\nHIDE_LANGUAGES=\"$hideLanguages\"\n";
     file_put_contents($path, $out);
     @chmod($path, 0600);
     gas_data_ready($datadir);
@@ -212,6 +242,8 @@ function gas_read_cfg($path) {
         // the themed cards' hover lift, medal spin, sheen and title scroll
         'cardmotion'    => (($cfg['CARD_MOTION'] ?? 'on') === 'off') ? 'off' : 'on',
         'cardnames'     => gas_card_names($cfg['CARD_NAMES'] ?? 'theme'),
+        // comma list of language codes whose apps the grid hides; empty = none
+        'hidelanguages' => gas_hide_languages($cfg['HIDE_LANGUAGES'] ?? ''),
     ];
 }
 
