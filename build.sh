@@ -110,6 +110,11 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- Hide apps written in is now a switch. Turning it on shows a dropdown of
+  languages under it; turning it off clears the choice. The Unraid settings
+  page works the same way, with the language list shown only on Yes.
+
+##2026.12.19
 - New setting, Hide apps written in: pick any of the 24 languages Unraid has
   a language pack for, and apps whose name and description are written in
   them drop out of the grid. Off by default. Installed apps and the Unraid

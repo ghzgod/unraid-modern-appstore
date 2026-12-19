@@ -5464,82 +5464,111 @@
       return addSettingsField(body, id, labelText, sel);
     }
 
-    // "Hide apps written in" as a group of checkboxes. The list of languages
-    // comes from the settings endpoint (one source of truth, gas_languages in
-    // config.php), so the group is filled when the form is, not built here.
-    // Its value is the ticked codes as a comma list, the same shape the cfg
-    // stores, so it takes part in the dirty check (read on demand, so it needs
-    // no change events) and the save like any field.
-    function addLanguageChecks(body) {
+    // "Hide apps written in": a switch, like Hide incompatible apps, and
+    // under it a dropdown of languages that shows only while the switch is
+    // on. The dropdown is the drawer's own select button and the sort
+    // control's own menu, so it looks like every other select here; the one
+    // difference is that a pick toggles that language and leaves the list
+    // open, since several can be chosen. The list of languages comes from the
+    // settings endpoint (gas_languages in config.php), so it is filled when
+    // the form is. The value is the chosen codes as a comma list, the shape
+    // the cfg stores, and '' whenever the switch is off.
+    function addLanguageFilter(body) {
+      var sw = addSettingsSwitch(body, 'asga-set-hidelang', 'Hide apps written in', 'yes', 'no');
       var field = document.createElement('div');
-      field.className = 'asga-settings-langs';
-      var head = document.createElement('div');
-      head.className = 'asga-settings-switchrow';
-      var label = document.createElement('span');
-      label.className = 'asga-settings-langtitle';
-      label.id = 'asga-set-langs-label';
-      label.textContent = 'Hide apps written in';
-      // the row's button reads what is ticked ("None", "German, French", "5
-      // languages") and opens the chips beneath it
-      var toggle = document.createElement('button');
-      toggle.type = 'button';
-      toggle.className = 'asga-langtoggle';
-      toggle.setAttribute('aria-expanded', 'false');
-      toggle.setAttribute('aria-labelledby', label.id);
-      var summary = document.createElement('span');
-      var chev = document.createElement('span');
-      chev.className = 'asga-langtoggle-chev';
-      chev.setAttribute('aria-hidden', 'true');
-      chev.textContent = '\u25be';
-      toggle.appendChild(summary);
-      toggle.appendChild(chev);
-      head.appendChild(label);
-      head.appendChild(toggle);
-      var box = document.createElement('div');
-      box.className = 'asga-settings-langlist';
-      box.hidden = true;
-      var hint = document.createElement('div');
-      hint.className = 'asga-settings-langhint';
-      hint.hidden = true;
-      hint.textContent = 'Judged from each app\u2019s name and description. Installed apps and language packs always show.';
-      field.appendChild(head);
-      field.appendChild(box);
-      field.appendChild(hint);
+      field.className = 'asga-settings-field asga-settings-langfield';
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'asga-set-langs';
+      btn.className = 'asga-settings-selectbtn';
+      btn.setAttribute('aria-haspopup', 'listbox');
+      btn.setAttribute('aria-labelledby', 'asga-set-hidelang-label');
+      field.appendChild(btn);
       body.appendChild(field);
-      var names = {};
-      function ticked() {
-        return Array.prototype.map.call(box.querySelectorAll('button[aria-pressed="true"]'), function (i) { return i.value; });
+      var names = {}, picked = [];
+      function ordered() {
+        return Object.keys(names).filter(function (c) { return picked.indexOf(c) !== -1; });
       }
       function paint() {
-        var t = ticked();
-        summary.textContent = !t.length ? 'None' : t.length <= 2 ? t.map(function (c) { return names[c] || c; }).join(', ') : t.length + ' languages';
+        var t = ordered();
+        btn.textContent = !t.length ? 'Choose languages'
+          : t.length <= 3 ? t.map(function (c) { return names[c]; }).join(', ')
+          : t.length + ' languages';
+        btn.classList.toggle('asga-settings-placeholder', !t.length);
+        field.hidden = sw.value !== 'yes';
       }
-      label.addEventListener('click', function () { toggle.click(); });
-      toggle.addEventListener('click', function () {
-        var open = toggle.getAttribute('aria-expanded') !== 'true';
-        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-        box.hidden = hint.hidden = !open;
+      function openMenu() {
+        closeThemeMenu();
+        var menu = document.createElement('div');
+        menu.className = 'asga-refmenu asga-sortmenu asga-langmenu';
+        menu.setAttribute('role', 'listbox');
+        menu.setAttribute('aria-multiselectable', 'true');
+        Object.keys(names).forEach(function (code) {
+          var it = document.createElement('span');
+          var on = picked.indexOf(code) !== -1;
+          it.className = 'asga-refitem asga-sortmenu-item' + (on ? ' asga-sortmenu-cur' : '');
+          it.setAttribute('role', 'option');
+          it.setAttribute('aria-selected', on ? 'true' : 'false');
+          it.setAttribute('data-v', code);
+          it.textContent = names[code];
+          menu.appendChild(it);
+        });
+        document.body.appendChild(menu);
+        positionFixedMenu(menu, btn);
+        // 24 entries would run the full height of the window: the list shows
+        // about nine at a time and scrolls inside itself
+        menu.style.maxHeight = Math.min(parseFloat(menu.style.maxHeight) || 320, 320) + 'px';
+        menu.addEventListener('click', function (ev) {
+          var it = ev.target.closest ? ev.target.closest('.asga-sortmenu-item') : null;
+          if (!it) return;
+          var code = it.getAttribute('data-v');
+          var i = picked.indexOf(code);
+          if (i === -1) picked.push(code); else picked.splice(i, 1);
+          var on = i === -1;
+          it.classList.toggle('asga-sortmenu-cur', on);
+          it.setAttribute('aria-selected', on ? 'true' : 'false');
+          paint();
+        });
+        function outside(ev) {
+          if (menu.contains(ev.target) || ev.target === btn) return;
+          closeThemeMenu();
+        }
+        function onKey(ev) { if (ev.key === 'Escape') closeThemeMenu(); }
+        setTimeout(function () { document.addEventListener('click', outside, true); }, 0);
+        document.addEventListener('keydown', onKey, true);
+        body.addEventListener('scroll', closeThemeMenu);
+        window.addEventListener('resize', closeThemeMenu);
+        openThemeMenu = {
+          btn: btn,
+          menu: menu,
+          cleanup: function () {
+            menu.remove();
+            document.removeEventListener('click', outside, true);
+            document.removeEventListener('keydown', onKey, true);
+            body.removeEventListener('scroll', closeThemeMenu);
+            window.removeEventListener('resize', closeThemeMenu);
+          }
+        };
+      }
+      btn.addEventListener('click', function (e) {
+        e.stopPropagation(); e.preventDefault();
+        if (openThemeMenu && openThemeMenu.btn === btn) { closeThemeMenu(); return; }
+        openMenu();
+      });
+      // On opens the list straight away when nothing is chosen yet, so the
+      // switch never sits on with nothing to hide. Off clears the choice.
+      sw.addEventListener('change', function () {
+        if (sw.value !== 'yes') { picked = []; closeThemeMenu(); }
+        paint();
+        if (sw.value === 'yes' && !picked.length) openMenu();
       });
       paint();
       return {
-        get value() { return ticked().join(','); },
+        get value() { return sw.value === 'yes' ? ordered().join(',') : ''; },
         fill: function (langs, on) {
-          var set = new Set(on || []);
           names = langs || {};
-          box.textContent = '';
-          Object.keys(names).forEach(function (code) {
-            var c = document.createElement('button');
-            c.type = 'button';
-            c.className = 'asga-langchip';
-            c.value = code;
-            c.textContent = names[code];
-            c.setAttribute('aria-pressed', set.has(code) ? 'true' : 'false');
-            c.addEventListener('click', function () {
-              c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
-              paint();
-            });
-            box.appendChild(c);
-          });
+          picked = (on || []).filter(function (c) { return names[c]; });
+          sw.value = picked.length ? 'yes' : 'no';
           paint();
         }
       };
@@ -5638,7 +5667,7 @@
       els.service = addSettingsSwitch(body, 'asga-set-service', 'Enable Unraid Modern App Store', 'enabled', 'disabled');
       els.notif = addSettingsSwitch(body, 'asga-set-notif', 'Enable Notifications', 'enabled', 'disabled');
       els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Hide incompatible apps', 'yes', 'no');
-      els.hideLang = addLanguageChecks(body);
+      els.hideLang = addLanguageFilter(body);
 
       // token: a password input that never carries the saved secret (the
       // endpoint never returns it either), plus a clear-token control that
