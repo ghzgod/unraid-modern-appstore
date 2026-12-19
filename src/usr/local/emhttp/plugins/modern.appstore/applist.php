@@ -90,10 +90,10 @@ $defaultSort = preg_replace('/[^a-z0-9_]/', '', strtolower((string)($cfg['DEFAUL
 $defaultSort = substr($defaultSort, 0, 20);
 
 // Same loose sanitising as $defaultSort above: no shared whitelist function,
-// just enough of a bound (an int from 2 to 6) that a hand-edited config
+// just enough of a bound (an int from 2 to 20) that a hand-edited config
 // cannot hand the grid a column count it cannot lay out.
 $cardsPerRow = (int)($cfg['CARDS_PER_ROW'] ?? 5);
-$cardsPerRow = ($cardsPerRow >= 2 && $cardsPerRow <= 8) ? $cardsPerRow : 5;
+$cardsPerRow = ($cardsPerRow >= 2 && $cardsPerRow <= 20) ? $cardsPerRow : 5;
 $hideIncompatible = (($cfg['HIDE_INCOMPATIBLE'] ?? 'no') === 'yes');
 $hideLanguages = gas_hide_languages($cfg['HIDE_LANGUAGES'] ?? '');
 $hideLanguages = ($hideLanguages === '') ? [] : explode(',', $hideLanguages);

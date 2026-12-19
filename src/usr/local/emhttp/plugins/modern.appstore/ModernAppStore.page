@@ -122,7 +122,7 @@ _(Refresh GitHub Trending Data)_:
 >
 > **Off** keeps the hourly check for newly published apps and the top-up of the apps on screen, and skips the full scan. Newly published apps are picked up every hour on every setting.
 
-_(Default sort order)_:
+_(Default Sort Order)_:
 : <select name="DEFAULT_SORT" size="1">
     <?= mk_option($defsort, "name_asc", "Name (A to Z)") ?>
     <?= mk_option($defsort, "name_desc", "Name (Z to A)") ?>
@@ -152,20 +152,14 @@ _(Default sort order)_:
 
 > The order the Apps page opens in. The page remembers whichever sort you picked last for 20 minutes, so paging back and forth keeps your place; past that window it opens back on this one.
 
-_(Cards per row)_:
-: <select name="CARDS_PER_ROW" size="1">
-    <?= mk_option($cardsperrow, "2", "2") ?>
-    <?= mk_option($cardsperrow, "3", "3") ?>
-    <?= mk_option($cardsperrow, "4", "4") ?>
-    <?= mk_option($cardsperrow, "5", "5") ?>
-    <?= mk_option($cardsperrow, "6", "6") ?>
-    <?= mk_option($cardsperrow, "7", "7") ?>
-    <?= mk_option($cardsperrow, "8", "8") ?>
+_(Cards per Row)_:
+: <select name="CARDS_PER_ROW" id="gas-cols" size="1">
+<?php for ($c = 2; $c <= 20; $c++) echo mk_option($cardsperrow, "$c", "$c"); ?>
   </select>
 
 > How many cards the Apps page lays across a row. More cards per row makes each card smaller; the whole card scales down, so nothing gets cut off. A window too narrow for the count shows fewer, since a card never goes under 260px. Five is the default.
 
-_(Card theme)_:
+_(Card Theme)_:
 : <select id="gas-theme-style" size="1" onchange="gasThemeSync()">
     <?= mk_option($themestyle, "classic", "Classic") ?>
     <?= mk_option($themestyle, "A1", "Trading card") ?>
@@ -195,7 +189,7 @@ function gasThemeSync() {
 
 > How each app card in the Apps grid is drawn. Classic is the original card. The second picker sets where the New, Updated, Trending and Rising label sits: in the theme's own place, a shaded corner, or a corner tab.
 
-_(Card accent colour)_:
+_(Card Accent Colour)_:
 : <select id="gas-accent-mode" size="1" onchange="gasAccentSync()">
     <?= mk_option($accentcustom ? 'custom' : 'system', "system", "Unraid") ?>
     <?= mk_option($accentcustom ? 'custom' : 'system', "custom", "Custom") ?>
@@ -216,7 +210,7 @@ function gasAccentSync() {
 
 > The highlight colour used by the card themes. Unraid follows your Unraid theme's accent.
 
-_(Card animations)_:
+_(Card Animations)_:
 : <select name="CARD_MOTION" size="1">
     <?= mk_option($cardmotion, "on", "On") ?>
     <?= mk_option($cardmotion, "off", "Off") ?>
@@ -224,7 +218,7 @@ _(Card animations)_:
 
 > The card themes' hover effects: the lift, the medal spin, the shine and the scrolling title. Off keeps every card still.
 
-_(App name case)_:
+_(App Name Case)_:
 : <select name="CARD_NAMES" size="1">
     <?= mk_option($cardnames, "theme", "Theme default") ?>
     <?= mk_option($cardnames, "author", "As the author wrote it") ?>
@@ -235,7 +229,7 @@ _(App name case)_:
 
 > How app names show on the cards. Theme default keeps each theme's own style (the movie poster is all caps).
 
-_(Hide incompatible apps)_:
+_(Incompatible Apps Filter)_:
 : <select name="HIDE_INCOMPATIBLE" size="1">
     <?= mk_option($hideincompatible, "no", "No") ?>
     <?= mk_option($hideincompatible, "yes", "Yes") ?>
@@ -243,7 +237,7 @@ _(Hide incompatible apps)_:
 
 > Community Applications marks a few dozen templates as not compatible with this Unraid version, and the grid shows them with a red Not compatible badge and no working Install. Yes drops them from every list except Installed Apps, the same as CA's own setting.
 
-_(Hide apps written in)_:
+_(Language Filter)_:
 : <select id="gas-hidelang" size="1" onchange="gasLangRow()">
     <?= mk_option($hidelanguages ? 'yes' : 'no', "no", "No") ?>
     <?= mk_option($hidelanguages ? 'yes' : 'no', "yes", "Yes") ?>
@@ -255,7 +249,28 @@ _(Languages)_:
 > Yes hides apps whose name and description are written in the languages you tick, from every list except Installed Apps. It reads only the text on the card, so an app with an English description but a foreign interface still shows. The list is every language Unraid has a language pack for. Ukrainian is told apart by its own letters, and other Cyrillic text (Bulgarian, Serbian) counts as Russian. The Unraid language packs are never hidden.
 
 <script>
-// The Languages row shows only while Hide apps written in is Yes. Its boxes
+// Lists only the counts this window can show at the smallest readable card
+// (260px plus a 14px gap, the Apps grid's own rule), so a wide monitor offers
+// more. The saved count always stays listed.
+(function () {
+  var sel = document.getElementById('gas-cols');
+  var all = Array.prototype.slice.call(sel.options);
+  function fit() {
+    var max = Math.max(2, Math.floor((window.innerWidth - 40 + 14) / 274));
+    var cur = sel.value;
+    all.forEach(function (o) {
+      var show = +o.value <= max || o.value === cur;
+      if (show && !o.parentNode) sel.appendChild(o);
+      if (!show && o.parentNode) o.remove();
+    });
+    all.forEach(function (o) { if (o.parentNode) sel.appendChild(o); });
+  }
+  fit();
+  window.addEventListener('resize', fit);
+})();
+</script>
+<script>
+// The Languages row shows only while Language Filter is Yes. Its boxes
 // are disabled while hidden, so a save with No posts none and clears the list.
 function gasLangRow() {
   var on = document.getElementById('gas-hidelang').value === 'yes';
@@ -267,7 +282,7 @@ function gasLangRow() {
 gasLangRow();
 </script>
 
-_(Database directory)_:
+_(Database Directory)_:
 : <input type="text" name="DATA_DIR" value="<?= htmlspecialchars($datadir) ?>" style="width:520px;max-width:90%;" spellcheck="false">
 
 > Where the star database (stars.db) and the generated JSON files live. The default is /mnt/user/appdata/modern.appstore, so the data survives reboots. A path on the flash drive is not used; it is replaced by the default. Change it only if you want the data stored elsewhere; the folder is created automatically once the array is started.

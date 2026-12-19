@@ -110,6 +110,19 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- The two filter settings are now labelled Incompatible Apps Filter and
+  Language Filter, and every setting label is in title case.
+- The Trending tag is electric lime with dark text instead of crimson.
+- Medal citation and Game cartridge cards use a slightly smaller app name,
+  so more names fit on one line.
+- Search puts an exact name match first, then names that start with or
+  contain what you typed, whatever the sort. Picking a suggestion from the
+  search box now updates the grid at once.
+- Cards per Row goes up to 20 and only lists the counts your window can
+  show, so an ultrawide monitor offers more and a laptop no longer shows
+  greyed-out choices.
+
+##2026.12.19a
 - Hide apps written in is now a switch. Turning it on shows a dropdown of
   languages under it; turning it off clears the choice. The Unraid settings
   page works the same way, with the language list shown only on Yes.

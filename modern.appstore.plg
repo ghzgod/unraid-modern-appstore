@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name    "modern.appstore">
 <!ENTITY author  "ghzgod">
-<!ENTITY version "2026.12.19a">
+<!ENTITY version "2026.12.19b">
 <!ENTITY plugin  "https://raw.githubusercontent.com/ghzgod/unraid-modern-appstore/main/modern.appstore.plg">
 <!ENTITY support "https://github.com/ghzgod/unraid-modern-appstore">
 ]>
@@ -14,6 +14,19 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&plugin;" launch="Settings/ModernAppStore" min="6.12" support="&support;">
 
 <CHANGES>
+##2026.12.19b
+- The two filter settings are now labelled Incompatible Apps Filter and
+  Language Filter, and every setting label is in title case.
+- The Trending tag is electric lime with dark text instead of crimson.
+- Medal citation and Game cartridge cards use a slightly smaller app name,
+  so more names fit on one line.
+- Search puts an exact name match first, then names that start with or
+  contain what you typed, whatever the sort. Picking a suggestion from the
+  search box now updates the grid at once.
+- Cards per Row goes up to 20 and only lists the counts your window can
+  show, so an ultrawide monitor offers more and a laptop no longer shows
+  greyed-out choices.
+
 ##2026.12.19a
 - Hide apps written in is now a switch. Turning it on shows a dropdown of
   languages under it; turning it off clears the choice. The Unraid settings
@@ -2064,10 +2077,10 @@ $defaultSort = preg_replace('/[^a-z0-9_]/', '', strtolower((string)($cfg['DEFAUL
 $defaultSort = substr($defaultSort, 0, 20);
 
 // Same loose sanitising as $defaultSort above: no shared whitelist function,
-// just enough of a bound (an int from 2 to 6) that a hand-edited config
+// just enough of a bound (an int from 2 to 20) that a hand-edited config
 // cannot hand the grid a column count it cannot lay out.
 $cardsPerRow = (int)($cfg['CARDS_PER_ROW'] ?? 5);
-$cardsPerRow = ($cardsPerRow >= 2 && $cardsPerRow <= 8) ? $cardsPerRow : 5;
+$cardsPerRow = ($cardsPerRow >= 2 && $cardsPerRow <= 20) ? $cardsPerRow : 5;
 $hideIncompatible = (($cfg['HIDE_INCOMPATIBLE'] ?? 'no') === 'yes');
 $hideLanguages = gas_hide_languages($cfg['HIDE_LANGUAGES'] ?? '');
 $hideLanguages = ($hideLanguages === '') ? [] : explode(',', $hideLanguages);
@@ -4758,7 +4771,7 @@ function gas_default_sort($v) {
 // to hold that many 340px cards, so a high number is safe on a laptop.
 function gas_cards_per_row($v) {
     $v = (int)$v;
-    return ($v >= 2 && $v <= 8) ? $v : 5;
+    return ($v >= 2 && $v <= 20) ? $v : 5;
 }
 
 // The card looks the grid can draw. The client owns the artwork; this list only
@@ -5747,9 +5760,12 @@ echo json_encode(['error' => 'method not allowed']);
     // this is the one place that turns whatever they sent into a number the
     // grid can trust: an out-of-range or missing value falls back to dflt
     // rather than handing fitColumns() something it has to re-validate.
+    // 20 covers a 5120px super-ultrawide at the smallest readable card; the
+    // settings menu only lists the counts the current window can show.
+    var MAX_COLS = 20;
     function colsOr(v, dflt) {
       var n = parseInt(v, 10);
-      return (n >= 2 && n <= 8) ? n : dflt;
+      return (n >= 2 && n <= MAX_COLS) ? n : dflt;
     }
     // Until a full year of snapshots exists the year sorts rank by the gain
     // since this install began recording, so they say so, with the date.
@@ -5900,6 +5916,9 @@ echo json_encode(['error' => 'method not allowed']);
     // their blurb, and so does this: a search for "plex" should not bury Plex
     // under everything that talks about it. The chosen sort still orders within
     // each of the two groups.
+    // A name as the reader would type it: lower case, with dashes, dots and
+    // underscores read as spaces ("unraid-modern_appstore" = "unraid modern appstore")
+    function normName(v) { return String(v || '').toLowerCase().replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ').trim(); }
     function nameMatch(a, words) {
       var h = ((a.n || '') + ' ' + (a.sn || '') + ' ' + (a.au || '') + ' ' + (a.rp || '')).toLowerCase();
       for (var i = 0; i < words.length; i++) if (h.indexOf(words[i]) < 0) return false;
@@ -6065,9 +6084,21 @@ echo json_encode(['error' => 'method not allowed']);
       });
       list.sort(opt.cmp);
       if (q.words.length) {
-        var named = [], other = [];
-        for (var i = 0; i < list.length; i++) (nameMatch(list[i], q.words) ? named : other).push(list[i]);
-        list = named.concat(other);
+        // Name closeness first, the chosen sort inside each tier (the sort is
+        // stable, so the order just set survives within a tier).
+        var phrase = normName(q.words.join(' '));
+        var tier = function (a) {
+          var n = normName(a.n);
+          if (n === phrase) return 0;                       // the exact name
+          if (n.indexOf(phrase) === 0) return 1;            // starts with it
+          if (n.indexOf(phrase) !== -1) return 2;           // holds the phrase
+          var ns = n + ' ' + normName(a.sn);
+          if (q.words.every(function (w) { return ns.indexOf(w) !== -1; })) return 3;   // every word in the name
+          return nameMatch(a, q.words) ? 4 : 5;            // name plus maintainer or repo, then blurb only
+        };
+        var ranked = list.map(function (a, i) { return { a: a, t: tier(a), i: i }; });
+        ranked.sort(function (x, y) { return x.t - y.t || x.i - y.i; });
+        list = ranked.map(function (r) { return r.a; });
       }
       return list;
     }
@@ -9378,13 +9409,15 @@ echo json_encode(['error' => 'method not allowed']);
       var fit = Math.max(1, Math.floor((w + 14) / (CARD_MIN_W + 14)));
       var cols = Math.min(cardsPerRow, fit);
       // Counts this window cannot show (a card would fall under CARD_MIN_W)
-      // are greyed out in the settings drawer rather than silently capped.
+      // are left out of the settings menu; the saved count stays listed so
+      // the button never names a missing item. Recomputed on every resize.
       var colSel = document.querySelector('#asga-set-cols + select');
       if (colSel) {
         for (var oi = 0; oi < colSel.options.length; oi++) {
           var o = colSel.options[oi];
-          o.disabled = +o.value > fit;
-          o.text = o.value + (o.disabled ? ' (Incompatible with selected Theme)' : '');
+          o.hidden = +o.value > fit && o.value !== colSel.value;
+          o.disabled = false;
+          o.text = o.value;
         }
         var colBtn = document.getElementById('asga-set-cols');
         if (colBtn && colSel.selectedIndex >= 0) colBtn.textContent = colSel.options[colSel.selectedIndex].text;
@@ -10039,6 +10072,7 @@ echo json_encode(['error' => 'method not allowed']);
     function appendThemeItems(menu, optList, curValue) {
       for (var i = 0; i < optList.length; i++) {
         var opt = optList[i];
+        if (opt.hidden) continue;
         var it = document.createElement('span');
         it.className = 'asga-refitem asga-sortmenu-item' + (opt.value === curValue ? ' asga-sortmenu-cur' : '') + (opt.disabled ? ' asga-sortmenu-off' : '');
         if (opt.disabled) it.setAttribute('aria-disabled', 'true');
@@ -10523,7 +10557,7 @@ echo json_encode(['error' => 'method not allowed']);
       return addSettingsField(body, id, labelText, sel);
     }
 
-    // "Hide apps written in": a switch, like Hide incompatible apps, and
+    // "Language Filter": a switch, like Incompatible Apps Filter, and
     // under it a dropdown of languages that shows only while the switch is
     // on. The dropdown is the drawer's own select button and the sort
     // control's own menu, so it looks like every other select here; the one
@@ -10533,7 +10567,7 @@ echo json_encode(['error' => 'method not allowed']);
     // the form is. The value is the chosen codes as a comma list, the shape
     // the cfg stores, and '' whenever the switch is off.
     function addLanguageFilter(body) {
-      var sw = addSettingsSwitch(body, 'asga-set-hidelang', 'Hide apps written in', 'yes', 'no');
+      var sw = addSettingsSwitch(body, 'asga-set-hidelang', 'Language Filter', 'yes', 'no');
       var field = document.createElement('div');
       field.className = 'asga-settings-field asga-settings-langfield';
       var btn = document.createElement('button');
@@ -10725,7 +10759,7 @@ echo json_encode(['error' => 'method not allowed']);
       addSection('General');
       els.service = addSettingsSwitch(body, 'asga-set-service', 'Enable Unraid Modern App Store', 'enabled', 'disabled');
       els.notif = addSettingsSwitch(body, 'asga-set-notif', 'Enable Notifications', 'enabled', 'disabled');
-      els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Hide incompatible apps', 'yes', 'no');
+      els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Incompatible Apps Filter', 'yes', 'no');
       els.hideLang = addLanguageFilter(body);
 
       // token: a password input that never carries the saved secret (the
@@ -10749,7 +10783,7 @@ echo json_encode(['error' => 'method not allowed']);
       els.token = tokInput; els.clearWrap = clearWrap;
 
       var row1 = addRow();
-      els.scanDays = addSettingsSelect(row1, 'asga-set-scandays', 'Trending refresh', [
+      els.scanDays = addSettingsSelect(row1, 'asga-set-scandays', 'Trending Refresh', [
         { v: '6h', label: 'Every 6 hours' }, { v: '12h', label: 'Every 12 hours' },
         { v: '1', label: 'Every day' }, { v: '2', label: 'Every 2 days' },
         { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' },
@@ -10762,19 +10796,19 @@ echo json_encode(['error' => 'method not allowed']);
       var sortSel = document.createElement('select');
       sortSel.className = 'asga-settings-select';
       sortSel.innerHTML = sortOptionsHtml();
-      els.sort = addSettingsField(row1, 'asga-set-sort', 'Default sort', sortSel);
+      els.sort = addSettingsField(row1, 'asga-set-sort', 'Default Sort', sortSel);
       themeSettingsSelect(els.sort);
 
       var dataDirInput = document.createElement('input');
       dataDirInput.type = 'text';
       dataDirInput.className = 'asga-settings-input';
-      els.dataDir = addSettingsField(body, 'asga-set-datadir', 'Database directory', dataDirInput);
+      els.dataDir = addSettingsField(body, 'asga-set-datadir', 'Database Directory', dataDirInput);
 
       addSection('Cards');
       // The design and where its status label sits, side by side in one
       // field; the label picker shows for every design. Each select sits in its own span because the
       // themed button is inserted beside its select in the select's parent.
-      els.cardStyle = addSettingsSelect(body, 'asga-set-cardtheme', 'Card theme', CT_STYLES.map(function (t) { return { v: t[0], label: t[1] }; }));
+      els.cardStyle = addSettingsSelect(body, 'asga-set-cardtheme', 'Card Theme', CT_STYLES.map(function (t) { return { v: t[0], label: t[1] }; }));
       var pair = document.createElement('div');
       pair.className = 'asga-settings-pair';
       var styleBox = document.createElement('span');
@@ -10799,15 +10833,15 @@ echo json_encode(['error' => 'method not allowed']);
       if (cornerBtn) { cornerBtn.title = 'Status label'; cornerBtn.setAttribute('aria-label', 'Status label'); }
 
       var row2 = addRow();
-      // Two to eight: more per row means smaller cards. The grid still drops
-      // columns on a window too narrow for the chosen count (see fitColumns).
+      // Two to MAX_COLS: more per row means smaller cards. fitColumns() hides
+      // the counts this window is too narrow for, so a wide monitor offers more.
       var colsOpts = [];
-      for (var ci = 2; ci <= 8; ci++) colsOpts.push({ v: String(ci), label: String(ci) });
-      els.cols = addSettingsSelect(row2, 'asga-set-cols', 'Cards per row', colsOpts);
+      for (var ci = 2; ci <= MAX_COLS; ci++) colsOpts.push({ v: String(ci), label: String(ci) });
+      els.cols = addSettingsSelect(row2, 'asga-set-cols', 'Cards per Row', colsOpts);
       themeSettingsSelect(els.cols);
-      fitColumns(); // grey out the counts this window cannot show, before the saved settings arrive
+      fitColumns(); // hide the counts this window cannot show, before the saved settings arrive
       // accent: the select, and the colour well beside it when Custom
-      els.accentMode = addSettingsSelect(row2, 'asga-set-accentmode', 'Accent colour', [
+      els.accentMode = addSettingsSelect(row2, 'asga-set-accentmode', 'Accent Colour', [
         { v: 'system', label: 'Unraid' }, { v: 'custom', label: 'Custom' }
       ]);
       var accentPair = document.createElement('div');
@@ -10830,12 +10864,12 @@ echo json_encode(['error' => 'method not allowed']);
       accentPair.appendChild(colorRow);
       els.accentColor = colorIn; els.colorRow = colorRow;
 
-      els.names = addSettingsSelect(body, 'asga-set-names', 'App name case', [
+      els.names = addSettingsSelect(body, 'asga-set-names', 'App Name Case', [
         { v: 'theme', label: 'Theme default' }, { v: 'author', label: 'As the author wrote it' },
         { v: 'upper', label: 'ALL CAPS' }, { v: 'title', label: 'Title Case' }, { v: 'lower', label: 'lowercase' }
       ]);
       themeSettingsSelect(els.names);
-      els.motion = addSettingsSwitch(body, 'asga-set-motion', 'Card animations', 'on', 'off');
+      els.motion = addSettingsSwitch(body, 'asga-set-motion', 'Card Animations', 'on', 'off');
 
       // Live preview: the grid behind the drawer follows every change, and
       // Apply saves it; closing with changes asks first (askSaveSettings).
@@ -11277,6 +11311,15 @@ echo json_encode(['error' => 'method not allowed']);
         clearTimeout(deb);
         deb = setTimeout(function () { applySearch(box.value); }, 120);
       });
+      // CA hangs an Awesomplete suggestion list on this box. Picking a
+      // suggestion writes the whole name into the box without an input event,
+      // so the grid stayed on the half typed before the pick ("unraid mod"
+      // under a box reading "unraid modern app store"). The pick, Enter and a
+      // plain change all read the box straight back.
+      var now = function () { clearTimeout(deb); setTimeout(function () { applySearch(box.value); }, 0); };
+      box.addEventListener('awesomplete-selectcomplete', now);
+      box.addEventListener('change', now);
+      box.addEventListener('keydown', function (e) { if (e.key === 'Enter') now(); });
       // CA's clear button empties the box with jQuery's .val(), which fires no
       // input event, so the grid stayed filtered on a query the user could no
       // longer see. The box is read back after CA's own handler has run.
@@ -14840,7 +14883,7 @@ body.asga-active .asga-ct.ct-B2 .ct-hang .ct-ribbon::before,
 body.asga-active .asga-ct.ct-B2 .ct-hang .ct-ribbon::after { height: 48px; }
 body.asga-active .asga-ct.ct-B2 .ct-clasp { top: 14px; }
 body.asga-active .asga-ct.ct-B2 .ct-side { grid-column: 2; grid-row: 2; display: grid; align-content: center; min-width: 0; }
-body.asga-active .asga-ct.ct-B2 .ct-nm2 { justify-content: flex-start; margin-top: 0; }
+body.asga-active .asga-ct.ct-B2 .ct-nm2 { justify-content: flex-start; margin-top: 0; font-size: 1.58rem; }
 body.asga-active .asga-ct.ct-B2 .ct-side .ct-tier { line-height: 16px; }
 body.asga-active .asga-ct.ct-B2 .ct-b { padding: 10px 14px 0; font-size: 1.15rem; }
 body.asga-active .asga-ct.ct-B2 .ct-d { padding: 8px 14px 12px; font-size: 1.25rem; line-height: 1.45; }
@@ -14994,7 +15037,7 @@ body.asga-active .asga-ct .ct-kstrip .ct-bdg { margin-left: auto; font: 700 1.05
 body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { background: #f2f2f2; color: #1d1b1b; }
 body.asga-active .asga-ct .ct-kstrip .ct-fl { letter-spacing: 0; }
 body.asga-active .asga-ct .ct-art { height: 84px; margin: 0 7px; border-radius: 4px; display: grid; grid-template-columns: 58px minmax(0,1fr); gap: 10px; align-items: center; padding: 0 10px; color: #141212; box-shadow: inset 0 0 0 1px rgba(0,0,0,.2); }
-body.asga-active .asga-ct .ct-art .ct-nm2 { font-size: 1.65rem; font-weight: 800; letter-spacing: -.01em; text-shadow: 0 1px 0 rgba(255,255,255,.7); }
+body.asga-active .asga-ct .ct-art .ct-nm2 { font-size: 1.55rem; font-weight: 800; letter-spacing: -.01em; text-shadow: 0 1px 0 rgba(255,255,255,.7); }
 body.asga-active .asga-ct .ct-art .ct-ic { filter: drop-shadow(0 3px 4px rgba(0,0,0,.3)); }
 body.asga-active .asga-ct .ct-lab-m { height: 100%; box-sizing: border-box; background: var(--ct-lab); padding: 1px 10px 0; color: #fff; font-size: 1.15rem; }
 body.asga-active .asga-ct .ct-lab-b { height: 100%; box-sizing: border-box; background: var(--ct-lab); padding: 5px 10px 10px; color: rgba(255,255,255,.92); font-size: 1.2rem; line-height: 1.42; border-radius: 0 0 6px 6px; }
@@ -15166,30 +15209,30 @@ body.asga-active.asga-motion-off .asga-ct:hover .ct-ttl.ct-long > span { overflo
 /* ---- card status: NEW, UPDATED, TRENDING, RISING ----
    One status per card, drawn in each theme's own slot (trading card foil,
    medal corner, poster banner, cartridge sticker, facts label, classic flag).
-   New is the card accent, Updated green, Trending crimson, Rising violet.
+   New is the card accent, Updated green, Trending lime, Rising violet.
    Every tag is its exact colour, so New matches the Install button. Ones
    since the last visit (ct-fresh) add a thin white ring instead of the
    others being faded, which turned the accent orange into tan. */
-body.asga-active .asga-ct { --ct-hot: #d7263d; --ct-rise: #7c4dff; }
+body.asga-active .asga-ct { --ct-hot: #b5e61d; --ct-rise: #7c4dff; }
 body.asga-active .asga-ct.ct-tc .ct-foil.ct-hot,
 body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-hot,
 body.asga-active .asga-ct .ct-ptop.ct-hot,
-body.asga-active .asga-ct.ct-E .ct-est.ct-hot { background: var(--ct-hot); color: #fff; }
+body.asga-active .asga-ct.ct-E .ct-est.ct-hot { background: var(--ct-hot); color: #17140f; }
 body.asga-active .asga-ct.ct-tc .ct-foil.ct-rise,
 body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-rise,
 body.asga-active .asga-ct .ct-ptop.ct-rise,
 body.asga-active .asga-ct.ct-E .ct-est.ct-rise { background: var(--ct-rise); color: #fff; }
-body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-hot { --ct-sc: var(--ct-hot); --ct-st: #fff; }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-hot { --ct-sc: var(--ct-hot); --ct-st: #17140f; }
 body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-rise { --ct-sc: var(--ct-rise); --ct-st: #fff; }
 body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-tab.ct-fresh { box-shadow: inset 0 0 0 1.5px rgba(255,255,255,.85), -1px 1px 0 color-mix(in srgb, #000 25%, transparent); }
 body.asga-active .asga-ct :is(.ct-foil, .ct-bdg, .ct-est).ct-fresh { box-shadow: 0 0 0 1.5px rgba(255,255,255,.85), 0 1px 3px rgba(0,0,0,.35); }
 .asga-flag-new { color: var(--asga-card-accent, #ff8c2f); background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 14%, transparent); border-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 35%, transparent); }
 .asga-flag-upd { color: #4cc27a; background: rgba(76, 194, 122, 0.14); border-color: rgba(76, 194, 122, 0.35); }
-.asga-flag-hot { color: #ff5a6e; background: rgba(215, 38, 61, 0.16); border-color: rgba(215, 38, 61, 0.45); }
+.asga-flag-hot { color: #b5e61d; background: rgba(181, 230, 29, 0.14); border-color: rgba(181, 230, 29, 0.40); }
 .asga-flag-rise { color: #a98bff; background: rgba(124, 77, 255, 0.16); border-color: rgba(124, 77, 255, 0.45); }
 .asga-flag-new.asga-flag-fresh { color: var(--asga-card-accent-ink, #17140f); background: var(--asga-card-accent, #ff8c2f); border-color: var(--asga-card-accent, #ff8c2f); }
 .asga-flag-upd.asga-flag-fresh { color: #fff; background: #1f8a4c; border-color: #1f8a4c; }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-hot { color: #b3192e; }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-hot { color: #4d7a00; }
 :is(html.Theme--white, html.Theme--azure) .asga-flag-rise { color: #5b2fd6; }
 /* App name case set in Settings: names print as the setting cased them */
 body.asga-active.asga-names-set .asga-ct .ct-ttl { text-transform: none; }
@@ -15204,7 +15247,7 @@ body.asga-active .asga-wn-stage .asga-ct { opacity: 1 !important; filter: none !
    layout but empty, so no card changes height. Classic gets the same corner
    and drops its status flag; its tile carries the colours the corner uses. */
 body.asga-active .asga-ct.ct-lbl :is(.ct-foil, .ct-ptop, .ct-kstrip .ct-bdg, .ct-est) { visibility: hidden; }
-body.asga-active .asga-tile.asga-cl-lbl { --ct-grn: #1f8a4c; --ct-hot: #d7263d; --ct-rise: #7c4dff; --ct-fg: var(--text-color, #f2f2f2); --ct-card: var(--background-color, #1d1b1b); }
+body.asga-active .asga-tile.asga-cl-lbl { --ct-grn: #1f8a4c; --ct-hot: #b5e61d; --ct-rise: #7c4dff; --ct-fg: var(--text-color, #f2f2f2); --ct-card: var(--background-color, #1d1b1b); }
 body.asga-active .asga-cl-lbl .ct-cn { font-family: clear-sans, sans-serif; }
 /* the classic strip's facts end where the corner label starts */
 body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-shade) .asga-tile-strip { padding-right: 100px; }
@@ -15345,7 +15388,7 @@ _(Refresh GitHub Trending Data)_:
 >
 > **Off** keeps the hourly check for newly published apps and the top-up of the apps on screen, and skips the full scan. Newly published apps are picked up every hour on every setting.
 
-_(Default sort order)_:
+_(Default Sort Order)_:
 : <select name="DEFAULT_SORT" size="1">
     <?= mk_option($defsort, "name_asc", "Name (A to Z)") ?>
     <?= mk_option($defsort, "name_desc", "Name (Z to A)") ?>
@@ -15375,20 +15418,14 @@ _(Default sort order)_:
 
 > The order the Apps page opens in. The page remembers whichever sort you picked last for 20 minutes, so paging back and forth keeps your place; past that window it opens back on this one.
 
-_(Cards per row)_:
-: <select name="CARDS_PER_ROW" size="1">
-    <?= mk_option($cardsperrow, "2", "2") ?>
-    <?= mk_option($cardsperrow, "3", "3") ?>
-    <?= mk_option($cardsperrow, "4", "4") ?>
-    <?= mk_option($cardsperrow, "5", "5") ?>
-    <?= mk_option($cardsperrow, "6", "6") ?>
-    <?= mk_option($cardsperrow, "7", "7") ?>
-    <?= mk_option($cardsperrow, "8", "8") ?>
+_(Cards per Row)_:
+: <select name="CARDS_PER_ROW" id="gas-cols" size="1">
+<?php for ($c = 2; $c <= 20; $c++) echo mk_option($cardsperrow, "$c", "$c"); ?>
   </select>
 
 > How many cards the Apps page lays across a row. More cards per row makes each card smaller; the whole card scales down, so nothing gets cut off. A window too narrow for the count shows fewer, since a card never goes under 260px. Five is the default.
 
-_(Card theme)_:
+_(Card Theme)_:
 : <select id="gas-theme-style" size="1" onchange="gasThemeSync()">
     <?= mk_option($themestyle, "classic", "Classic") ?>
     <?= mk_option($themestyle, "A1", "Trading card") ?>
@@ -15418,7 +15455,7 @@ function gasThemeSync() {
 
 > How each app card in the Apps grid is drawn. Classic is the original card. The second picker sets where the New, Updated, Trending and Rising label sits: in the theme's own place, a shaded corner, or a corner tab.
 
-_(Card accent colour)_:
+_(Card Accent Colour)_:
 : <select id="gas-accent-mode" size="1" onchange="gasAccentSync()">
     <?= mk_option($accentcustom ? 'custom' : 'system', "system", "Unraid") ?>
     <?= mk_option($accentcustom ? 'custom' : 'system', "custom", "Custom") ?>
@@ -15439,7 +15476,7 @@ function gasAccentSync() {
 
 > The highlight colour used by the card themes. Unraid follows your Unraid theme's accent.
 
-_(Card animations)_:
+_(Card Animations)_:
 : <select name="CARD_MOTION" size="1">
     <?= mk_option($cardmotion, "on", "On") ?>
     <?= mk_option($cardmotion, "off", "Off") ?>
@@ -15447,7 +15484,7 @@ _(Card animations)_:
 
 > The card themes' hover effects: the lift, the medal spin, the shine and the scrolling title. Off keeps every card still.
 
-_(App name case)_:
+_(App Name Case)_:
 : <select name="CARD_NAMES" size="1">
     <?= mk_option($cardnames, "theme", "Theme default") ?>
     <?= mk_option($cardnames, "author", "As the author wrote it") ?>
@@ -15458,7 +15495,7 @@ _(App name case)_:
 
 > How app names show on the cards. Theme default keeps each theme's own style (the movie poster is all caps).
 
-_(Hide incompatible apps)_:
+_(Incompatible Apps Filter)_:
 : <select name="HIDE_INCOMPATIBLE" size="1">
     <?= mk_option($hideincompatible, "no", "No") ?>
     <?= mk_option($hideincompatible, "yes", "Yes") ?>
@@ -15466,7 +15503,7 @@ _(Hide incompatible apps)_:
 
 > Community Applications marks a few dozen templates as not compatible with this Unraid version, and the grid shows them with a red Not compatible badge and no working Install. Yes drops them from every list except Installed Apps, the same as CA's own setting.
 
-_(Hide apps written in)_:
+_(Language Filter)_:
 : <select id="gas-hidelang" size="1" onchange="gasLangRow()">
     <?= mk_option($hidelanguages ? 'yes' : 'no', "no", "No") ?>
     <?= mk_option($hidelanguages ? 'yes' : 'no', "yes", "Yes") ?>
@@ -15478,7 +15515,28 @@ _(Languages)_:
 > Yes hides apps whose name and description are written in the languages you tick, from every list except Installed Apps. It reads only the text on the card, so an app with an English description but a foreign interface still shows. The list is every language Unraid has a language pack for. Ukrainian is told apart by its own letters, and other Cyrillic text (Bulgarian, Serbian) counts as Russian. The Unraid language packs are never hidden.
 
 <script>
-// The Languages row shows only while Hide apps written in is Yes. Its boxes
+// Lists only the counts this window can show at the smallest readable card
+// (260px plus a 14px gap, the Apps grid's own rule), so a wide monitor offers
+// more. The saved count always stays listed.
+(function () {
+  var sel = document.getElementById('gas-cols');
+  var all = Array.prototype.slice.call(sel.options);
+  function fit() {
+    var max = Math.max(2, Math.floor((window.innerWidth - 40 + 14) / 274));
+    var cur = sel.value;
+    all.forEach(function (o) {
+      var show = +o.value <= max || o.value === cur;
+      if (show && !o.parentNode) sel.appendChild(o);
+      if (!show && o.parentNode) o.remove();
+    });
+    all.forEach(function (o) { if (o.parentNode) sel.appendChild(o); });
+  }
+  fit();
+  window.addEventListener('resize', fit);
+})();
+</script>
+<script>
+// The Languages row shows only while Language Filter is Yes. Its boxes
 // are disabled while hidden, so a save with No posts none and clears the list.
 function gasLangRow() {
   var on = document.getElementById('gas-hidelang').value === 'yes';
@@ -15490,7 +15548,7 @@ function gasLangRow() {
 gasLangRow();
 </script>
 
-_(Database directory)_:
+_(Database Directory)_:
 : <input type="text" name="DATA_DIR" value="<?= htmlspecialchars($datadir) ?>" style="width:520px;max-width:90%;" spellcheck="false">
 
 > Where the star database (stars.db) and the generated JSON files live. The default is /mnt/user/appdata/modern.appstore, so the data survives reboots. A path on the flash drive is not used; it is replaced by the default. Change it only if you want the data stored elsewhere; the folder is created automatically once the array is started.
