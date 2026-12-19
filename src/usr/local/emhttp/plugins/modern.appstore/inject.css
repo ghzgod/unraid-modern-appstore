@@ -394,6 +394,33 @@ body.asga-drawer-open { overflow: hidden; }
 .asga-settings-switchrow > .asga-switch-state { display: none !important; }
 .asga-settings-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin-top: 4px; }
 .asga-settings-switchlabel { font-size: 1.3rem; cursor: pointer; }
+.asga-settings-langs { margin-top: 4px; }
+.asga-settings-langtitle { font-size: 1.3rem; cursor: pointer; }
+.asga-langtoggle {
+  display: inline-flex; align-items: center; gap: 8px; margin: 0 !important; padding: 4px 12px !important;
+  min-width: 0 !important; height: auto !important; font-size: 1.2rem; line-height: 1.5; font-family: inherit;
+  color: inherit !important; cursor: pointer; border-radius: 999px !important;
+  border: 1px solid rgba(127, 127, 127, 0.4) !important;
+  background: rgba(127, 127, 127, 0.12) !important; background-image: none !important;
+}
+.asga-langtoggle:hover { border-color: #ff8c2f !important; }
+.asga-langtoggle:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-langtoggle-chev { transition: transform .15s ease; opacity: .7; }
+.asga-langtoggle[aria-expanded="true"] .asga-langtoggle-chev { transform: rotate(180deg); }
+.asga-settings-langlist { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 0; }
+.asga-settings-langlist[hidden], .asga-settings-langhint[hidden] { display: none; }
+.asga-langchip {
+  margin: 0 !important; padding: 4px 12px !important; min-width: 0 !important; height: auto !important;
+  font-size: 1.2rem; line-height: 1.5; font-family: inherit; color: inherit !important; cursor: pointer;
+  border-radius: 999px !important; border: 1px solid rgba(127, 127, 127, 0.4) !important;
+  background: rgba(127, 127, 127, 0.12) !important; background-image: none !important;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.asga-langchip:hover { border-color: #ff8c2f !important; }
+.asga-langchip[aria-pressed="true"] { background: #ff8c2f !important; border-color: #ff8c2f !important; color: #1c1c1c !important; font-weight: 700; }
+.asga-langchip:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-settings-langhint { margin-top: 8px; font-size: 1.1rem; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { .asga-langchip, .asga-langtoggle-chev { transition: none; } }
 .asga-switch {
   position: relative; flex: none; width: 40px !important; height: 22px !important; min-width: 0 !important;
   margin: 0 !important; padding: 0 !important; border-radius: 11px !important; cursor: pointer;

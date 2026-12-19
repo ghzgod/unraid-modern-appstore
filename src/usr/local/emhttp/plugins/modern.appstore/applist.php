@@ -95,6 +95,8 @@ $defaultSort = substr($defaultSort, 0, 20);
 $cardsPerRow = (int)($cfg['CARDS_PER_ROW'] ?? 5);
 $cardsPerRow = ($cardsPerRow >= 2 && $cardsPerRow <= 8) ? $cardsPerRow : 5;
 $hideIncompatible = (($cfg['HIDE_INCOMPATIBLE'] ?? 'no') === 'yes');
+$hideLanguages = gas_hide_languages($cfg['HIDE_LANGUAGES'] ?? '');
+$hideLanguages = ($hideLanguages === '') ? [] : explode(',', $hideLanguages);
 // Whitelisted here (not just charset-cleaned) because the theme name becomes a
 // CSS class and the accent a CSS colour on the client; config.php holds the
 // same two lists for the writers.
@@ -744,7 +746,7 @@ $body = json_encode(
      'feedReady' => $feedReady, 'docker' => docker_state(), 'defaultSort' => $defaultSort,
      'cardsPerRow' => $cardsPerRow,
      'cardTheme' => $cardTheme, 'cardAccent' => $cardAccent, 'cardMotion' => $cardMotion, 'cardNames' => $cardNames,
-     'hideIncompatible' => $hideIncompatible,
+     'hideIncompatible' => $hideIncompatible, 'hideLanguages' => $hideLanguages,
      // when CA last synced its feed (the store's own check for new and updated
      // apps) and when the last star scan ran, for the toolbar's Updated stamp
      'feedAt' => (int)@filemtime("$caTmp/templates_new.json"),
