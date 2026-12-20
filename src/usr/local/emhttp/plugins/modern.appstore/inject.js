@@ -36,6 +36,9 @@
     // moment a settings save answers with a new one
     var cardsPerRow = 5, savedCols = 5;
     var hideIncompatible = false;
+    // language codes (see gas_languages in config.php) whose apps the grid
+    // hides; empty by default
+    var hideLangs = new Set();
     // maintainer name (lowercased) -> { apps, stars }, built from APPS on
     // first use and dropped whenever APPS or a star count changes
     var REP = null;
@@ -721,6 +724,7 @@
             if (!(settingsPanel && openDrawerNow === settingsPanel)) cardsPerRow = savedCols;
             ctSaved(j);
             hideIncompatible = !!j.hideIncompatible;
+            hideLangs = new Set(j.hideLanguages || []);
             fitColumns();
           }
           if (j) { stamps.feed = j.feedAt || 0; stamps.scan = j.scanAt || 0; updateStamp(); }
@@ -882,6 +886,100 @@
     function searchWords() {
       return parseQuery(view.q).words;
     }
+    // Which language an app's name and description look to be written in, or ''
+    // when it reads as English or cannot be told. It reads only the card's own
+    // text, so an app with an English blurb and a foreign interface is not
+    // caught, and a short or mixed blurb errs on the side of staying visible.
+    //
+    // Writing systems are decided by their characters: three or more of them
+    // are enough, and Japanese is told from Chinese by its kana. Latin-script
+    // languages have no such tell, so they are decided by how much of the text
+    // is that language's most common function words, and only when it clearly
+    // outweighs English, so a mostly English blurb with one foreign phrase in
+    // it stays English.
+    var LANG_SCRIPTS = [
+      ['ko', /[\uac00-\ud7af]/g, 3],
+      ['ru', /[\u0400-\u04ff]/g, 1],
+      ['ar', /[\u0600-\u06ff]/g, 1],
+      ['el', /[\u0370-\u03ff]/g, 1],
+      ['bn', /[\u0980-\u09ff]/g, 1]
+    ];
+    // Words that are common in one language and rare in English. A word two
+    // languages share (de, la, en) counts for both; the language with the most
+    // hits wins, so the rarer words in each list are what settle a close call.
+    // One-letter words (y, e, i, w, z, o, u) are left out: initials, "e.g."
+    // and list markup produce them in plain English text.
+    var LANG_WORDS = {
+      de: 'und der die das nicht mit ist f\u00fcr ein eine auf zu den von sie auch oder wird sich dem im werden kann \u00fcber bei aus',
+      fr: 'et le la les des une pour dans est pas avec sur que qui du au sont vous nous votre de un par ce ou aux leur',
+      es: 'el la los las una para con por que del es en se su como m\u00e1s pero sus este de al lo esta muy tu tus desde sin hay',
+      pt: 'n\u00e3o para com uma os das dos que em \u00e9 do da no na ao mais como seu sua de um por voc\u00ea',
+      it: 'il lo gli per con una che di del della non \u00e8 sono pi\u00f9 anche come questo un da nel alla delle',
+      nl: 'het een van voor met niet zijn deze maar ook naar wordt dat de en te je jouw kunt',
+      ca: 'els les amb per una del dels \u00e9s m\u00e9s aquest aquesta pel seu seva tamb\u00e9 per\u00f2 com que la el de',
+      cs: 'je se na pro \u017ee jako nebo kter\u00e9 kter\u00fd kter\u00e1 jsou tak\u00e9 p\u0159i po od ze ve b\u00fdt v\u00e1m',
+      pl: 'si\u0119 jest nie \u017ce dla oraz jak lub przez od po s\u0105 kt\u00f3ry kt\u00f3ra kt\u00f3re na',
+      hr: 'je na za se da od su koji koja koje kao ili sa \u0161to ovo sve te',
+      hu: 'az \u00e9s hogy nem egy meg van mint vagy csak ez fel m\u00e1r ki szerint amely sz\u00e1m\u00e1ra',
+      ro: '\u0219i de la \u00een cu pe din care pentru este un sunt mai sau al ce fi prin acest',
+      lv: 'un ir ar uz par kas lai tas ar\u012b bet vai k\u0101 j\u016bsu \u0161is pie',
+      sv: 'och att det \u00e4r en som p\u00e5 f\u00f6r med av till den inte kan har fr\u00e5n eller din ditt ett',
+      da: 'og det er til af som p\u00e5 med den ikke kan har fra eller jeres dine du din dit at',
+      no: 'og det er til av som p\u00e5 med ikke kan har fra eller \u00e5 deg din ditt du'
+    };
+    Object.keys(LANG_WORDS).forEach(function (k) { LANG_WORDS[k] = new Set(LANG_WORDS[k].split(' ')); });
+    var EN_WORDS = new Set('the and to of a is for with in that this your on it you an as are be or'.split(' '));
+    // Latin letters including the accented ones the word lists use (Latin-1
+    // and Latin Extended-A, plus the comma-below s and t of Romanian)
+    var LATIN_RE = /[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u017f\u0218-\u021b]/g;
+    var WORD_RE = /[a-z\u00df-\u00f6\u00f8-\u00ff\u0100-\u017f\u0219\u021b]+/g;
+    function appLang(a) {
+      if (a.__lg !== undefined) return a.__lg;
+      var lg = '';
+      // tags and forum markup ([b], [span style=...]) are not words
+      var t = ((a.n || '') + ' ' + (a.de || '')).replace(/<[^>]+>|\[[^\]]*\]/g, ' ');
+      // A writing system counts only when it is a real share of the text, not
+      // just present: an English blurb with a Chinese name in brackets, or one
+      // Arabic word, is still an English app.
+      var latin = (t.match(LATIN_RE) || []).length;
+      var han = (t.match(/[\u4e00-\u9fff]/g) || []).length;
+      var kana = (t.match(/[\u3040-\u30ff]/g) || []).length;
+      // a Han, kana or Hangul character says about as much as a short Latin
+      // word, so those count triple against the Latin letters around them
+      var heavy = function (n, wt) { return n >= 3 && (n * wt) / (n * wt + latin) >= 0.3; };
+      if (kana >= 3 && heavy(kana + han, 3)) lg = 'ja';
+      else if (!kana && heavy(han, 3)) lg = 'zh';
+      else {
+        for (var i = 0; i < LANG_SCRIPTS.length && !lg; i++) {
+          if (heavy((t.match(LANG_SCRIPTS[i][1]) || []).length, LANG_SCRIPTS[i][2])) lg = LANG_SCRIPTS[i][0];
+        }
+        // Ukrainian is Cyrillic with four letters Russian lacks (i, yi, ye, ge)
+        if (lg === 'ru' && (t.match(/[\u0404\u0406\u0407\u0454\u0456\u0457\u0490\u0491]/g) || []).length >= 2) lg = 'uk';
+      }
+      if (!lg) {
+        var w = t.toLowerCase().match(WORD_RE) || [];
+        if (w.length >= 8) {
+          var en = 0, best = 0;
+          w.forEach(function (x) { if (EN_WORDS.has(x)) en++; });
+          Object.keys(LANG_WORDS).forEach(function (k) {
+            var n = 0;
+            w.forEach(function (x) { if (LANG_WORDS[k].has(x)) n++; });
+            if (n >= 3 && n > 2 * en && n / w.length >= 0.12 && n > best) { best = n; lg = k; }
+          });
+        }
+      }
+      a.__lg = lg;
+      return lg;
+    }
+    // Hidden by the language setting. Installed Apps is exempt, like the
+    // incompatible filter: an app already on the server is shown whatever its
+    // blurb is written in. The Unraid language packs are exempt too, since
+    // finding those is the point of the Language category.
+    function langHidden(a) {
+      if (!hideLangs.size || view.special === 'installed') return false;
+      if (/(^|[\s,])Language($|[\s,])/.test(a.ct || '')) return false;
+      return hideLangs.has(appLang(a));
+    }
     function currentList() {
       var q = parseQuery(view.q);
       var opt = optFor(view.sort);
@@ -891,6 +989,7 @@
         // The Installed list is exempt: an app already on the server is a
         // fact to show, whatever CA now says about compatibility.
         if (hideIncompatible && a.xc && view.special !== 'installed') return false;
+        if (langHidden(a)) return false;
         // Matched against the display author (a.au) exactly, never as a
         // substring: a substring test on a short maintainer name is
         // catastrophic here, a live measurement found "ITI" matching 1,789
@@ -5143,7 +5242,7 @@
       return [els.service.value, els.notif.value, els.scanDays.value, els.sort.value, els.cols.value,
         els.cardStyle.value, els.cardCorner.value, els.accentMode.value,
         els.accentMode.value === 'custom' ? els.accentColor.value.toLowerCase() : '',
-        els.hideXc.value, els.motion.value, els.names.value, els.dataDir.value, els.token.value].join('\u0001');
+        els.hideXc.value, els.hideLang.value, els.motion.value, els.names.value, els.dataDir.value, els.token.value].join('\u0001');
     }
     function settingsDirty() {
       return settingsPanel.base != null && settingsSnap() !== settingsPanel.base;
@@ -5365,6 +5464,86 @@
       return addSettingsField(body, id, labelText, sel);
     }
 
+    // "Hide apps written in" as a group of checkboxes. The list of languages
+    // comes from the settings endpoint (one source of truth, gas_languages in
+    // config.php), so the group is filled when the form is, not built here.
+    // Its value is the ticked codes as a comma list, the same shape the cfg
+    // stores, so it takes part in the dirty check (read on demand, so it needs
+    // no change events) and the save like any field.
+    function addLanguageChecks(body) {
+      var field = document.createElement('div');
+      field.className = 'asga-settings-langs';
+      var head = document.createElement('div');
+      head.className = 'asga-settings-switchrow';
+      var label = document.createElement('span');
+      label.className = 'asga-settings-langtitle';
+      label.id = 'asga-set-langs-label';
+      label.textContent = 'Hide apps written in';
+      // the row's button reads what is ticked ("None", "German, French", "5
+      // languages") and opens the chips beneath it
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'asga-langtoggle';
+      toggle.setAttribute('aria-expanded', 'false');
+      toggle.setAttribute('aria-labelledby', label.id);
+      var summary = document.createElement('span');
+      var chev = document.createElement('span');
+      chev.className = 'asga-langtoggle-chev';
+      chev.setAttribute('aria-hidden', 'true');
+      chev.textContent = '\u25be';
+      toggle.appendChild(summary);
+      toggle.appendChild(chev);
+      head.appendChild(label);
+      head.appendChild(toggle);
+      var box = document.createElement('div');
+      box.className = 'asga-settings-langlist';
+      box.hidden = true;
+      var hint = document.createElement('div');
+      hint.className = 'asga-settings-langhint';
+      hint.hidden = true;
+      hint.textContent = 'Judged from each app\u2019s name and description. Installed apps and language packs always show.';
+      field.appendChild(head);
+      field.appendChild(box);
+      field.appendChild(hint);
+      body.appendChild(field);
+      var names = {};
+      function ticked() {
+        return Array.prototype.map.call(box.querySelectorAll('button[aria-pressed="true"]'), function (i) { return i.value; });
+      }
+      function paint() {
+        var t = ticked();
+        summary.textContent = !t.length ? 'None' : t.length <= 2 ? t.map(function (c) { return names[c] || c; }).join(', ') : t.length + ' languages';
+      }
+      label.addEventListener('click', function () { toggle.click(); });
+      toggle.addEventListener('click', function () {
+        var open = toggle.getAttribute('aria-expanded') !== 'true';
+        toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+        box.hidden = hint.hidden = !open;
+      });
+      paint();
+      return {
+        get value() { return ticked().join(','); },
+        fill: function (langs, on) {
+          var set = new Set(on || []);
+          names = langs || {};
+          box.textContent = '';
+          Object.keys(names).forEach(function (code) {
+            var c = document.createElement('button');
+            c.type = 'button';
+            c.className = 'asga-langchip';
+            c.value = code;
+            c.textContent = names[code];
+            c.setAttribute('aria-pressed', set.has(code) ? 'true' : 'false');
+            c.addEventListener('click', function () {
+              c.setAttribute('aria-pressed', c.getAttribute('aria-pressed') === 'true' ? 'false' : 'true');
+              paint();
+            });
+            box.appendChild(c);
+          });
+          paint();
+        }
+      };
+    }
     // A one-line on/off switch. A hidden two-option <select> stays the state
     // holder, so "els.x.value" reads and writes the same as the other fields;
     // its value setter is wrapped so a straight assignment moves the switch.
@@ -5459,6 +5638,7 @@
       els.service = addSettingsSwitch(body, 'asga-set-service', 'Enable Unraid Modern App Store', 'enabled', 'disabled');
       els.notif = addSettingsSwitch(body, 'asga-set-notif', 'Enable Notifications', 'enabled', 'disabled');
       els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Hide incompatible apps', 'yes', 'no');
+      els.hideLang = addLanguageChecks(body);
 
       // token: a password input that never carries the saved secret (the
       // endpoint never returns it either), plus a clear-token control that
@@ -5643,6 +5823,7 @@
       els.colorRow.hidden = els.accentMode.value !== 'custom';
       savedTheme = ctThemeOr(j.cardTheme); savedAccent = lookAccent;
       els.hideXc.value = j.hideIncompatible ? 'yes' : 'no';
+      els.hideLang.fill(j.languages, j.hideLanguages);
       els.motion.value = j.cardMotion === false ? 'off' : 'on';
       savedMotion = j.cardMotion !== false;
       els.names.value = ctNamesOr(j.cardNames);
@@ -5738,6 +5919,7 @@
       params.set('CARD_MOTION', look.motion ? 'on' : 'off');
       params.set('CARD_NAMES', look.names);
       params.set('HIDE_INCOMPATIBLE', els.hideXc.value);
+      params.set('HIDE_LANGUAGES', els.hideLang.value);
       params.set('DATA_DIR', els.dataDir.value);
       postSettingsForm(params, function (j) {
         // an empty or unparsable body lands here as j === null, same as any
@@ -5754,6 +5936,7 @@
         // waiting for a reload to notice the save
         cardsPerRow = savedCols = colsOr(j.cardsPerRow, cardsPerRow);
         hideIncompatible = !!j.hideIncompatible;
+        hideLangs = new Set(j.hideLanguages || []);
         // the previewed look is now the saved one
         savedTheme = j.cardTheme != null ? ctThemeOr(j.cardTheme) : look.theme;
         savedAccent = j.cardAccent != null ? ctAccentOr(j.cardAccent) : look.accent;
