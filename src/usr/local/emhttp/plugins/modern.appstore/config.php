@@ -91,7 +91,7 @@ function gas_default_sort($v) {
 // to hold that many 340px cards, so a high number is safe on a laptop.
 function gas_cards_per_row($v) {
     $v = (int)$v;
-    return ($v >= 2 && $v <= 8) ? $v : 5;
+    return ($v >= 2 && $v <= 20) ? $v : 5;
 }
 
 // The card looks the grid can draw. The client owns the artwork; this list only

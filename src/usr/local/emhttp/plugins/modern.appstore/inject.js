@@ -688,9 +688,12 @@
     // this is the one place that turns whatever they sent into a number the
     // grid can trust: an out-of-range or missing value falls back to dflt
     // rather than handing fitColumns() something it has to re-validate.
+    // 20 covers a 5120px super-ultrawide at the smallest readable card; the
+    // settings menu only lists the counts the current window can show.
+    var MAX_COLS = 20;
     function colsOr(v, dflt) {
       var n = parseInt(v, 10);
-      return (n >= 2 && n <= 8) ? n : dflt;
+      return (n >= 2 && n <= MAX_COLS) ? n : dflt;
     }
     // Until a full year of snapshots exists the year sorts rank by the gain
     // since this install began recording, so they say so, with the date.
@@ -841,6 +844,9 @@
     // their blurb, and so does this: a search for "plex" should not bury Plex
     // under everything that talks about it. The chosen sort still orders within
     // each of the two groups.
+    // A name as the reader would type it: lower case, with dashes, dots and
+    // underscores read as spaces ("unraid-modern_appstore" = "unraid modern appstore")
+    function normName(v) { return String(v || '').toLowerCase().replace(/[-_.]+/g, ' ').replace(/\s+/g, ' ').trim(); }
     function nameMatch(a, words) {
       var h = ((a.n || '') + ' ' + (a.sn || '') + ' ' + (a.au || '') + ' ' + (a.rp || '')).toLowerCase();
       for (var i = 0; i < words.length; i++) if (h.indexOf(words[i]) < 0) return false;
@@ -1006,9 +1012,21 @@
       });
       list.sort(opt.cmp);
       if (q.words.length) {
-        var named = [], other = [];
-        for (var i = 0; i < list.length; i++) (nameMatch(list[i], q.words) ? named : other).push(list[i]);
-        list = named.concat(other);
+        // Name closeness first, the chosen sort inside each tier (the sort is
+        // stable, so the order just set survives within a tier).
+        var phrase = normName(q.words.join(' '));
+        var tier = function (a) {
+          var n = normName(a.n);
+          if (n === phrase) return 0;                       // the exact name
+          if (n.indexOf(phrase) === 0) return 1;            // starts with it
+          if (n.indexOf(phrase) !== -1) return 2;           // holds the phrase
+          var ns = n + ' ' + normName(a.sn);
+          if (q.words.every(function (w) { return ns.indexOf(w) !== -1; })) return 3;   // every word in the name
+          return nameMatch(a, q.words) ? 4 : 5;            // name plus maintainer or repo, then blurb only
+        };
+        var ranked = list.map(function (a, i) { return { a: a, t: tier(a), i: i }; });
+        ranked.sort(function (x, y) { return x.t - y.t || x.i - y.i; });
+        list = ranked.map(function (r) { return r.a; });
       }
       return list;
     }
@@ -4319,13 +4337,15 @@
       var fit = Math.max(1, Math.floor((w + 14) / (CARD_MIN_W + 14)));
       var cols = Math.min(cardsPerRow, fit);
       // Counts this window cannot show (a card would fall under CARD_MIN_W)
-      // are greyed out in the settings drawer rather than silently capped.
+      // are left out of the settings menu; the saved count stays listed so
+      // the button never names a missing item. Recomputed on every resize.
       var colSel = document.querySelector('#asga-set-cols + select');
       if (colSel) {
         for (var oi = 0; oi < colSel.options.length; oi++) {
           var o = colSel.options[oi];
-          o.disabled = +o.value > fit;
-          o.text = o.value + (o.disabled ? ' (Incompatible with selected Theme)' : '');
+          o.hidden = +o.value > fit && o.value !== colSel.value;
+          o.disabled = false;
+          o.text = o.value;
         }
         var colBtn = document.getElementById('asga-set-cols');
         if (colBtn && colSel.selectedIndex >= 0) colBtn.textContent = colSel.options[colSel.selectedIndex].text;
@@ -4980,6 +5000,7 @@
     function appendThemeItems(menu, optList, curValue) {
       for (var i = 0; i < optList.length; i++) {
         var opt = optList[i];
+        if (opt.hidden) continue;
         var it = document.createElement('span');
         it.className = 'asga-refitem asga-sortmenu-item' + (opt.value === curValue ? ' asga-sortmenu-cur' : '') + (opt.disabled ? ' asga-sortmenu-off' : '');
         if (opt.disabled) it.setAttribute('aria-disabled', 'true');
@@ -5464,7 +5485,7 @@
       return addSettingsField(body, id, labelText, sel);
     }
 
-    // "Hide apps written in": a switch, like Hide incompatible apps, and
+    // "Language Filter": a switch, like Incompatible Apps Filter, and
     // under it a dropdown of languages that shows only while the switch is
     // on. The dropdown is the drawer's own select button and the sort
     // control's own menu, so it looks like every other select here; the one
@@ -5474,7 +5495,7 @@
     // the form is. The value is the chosen codes as a comma list, the shape
     // the cfg stores, and '' whenever the switch is off.
     function addLanguageFilter(body) {
-      var sw = addSettingsSwitch(body, 'asga-set-hidelang', 'Hide apps written in', 'yes', 'no');
+      var sw = addSettingsSwitch(body, 'asga-set-hidelang', 'Language Filter', 'yes', 'no');
       var field = document.createElement('div');
       field.className = 'asga-settings-field asga-settings-langfield';
       var btn = document.createElement('button');
@@ -5666,7 +5687,7 @@
       addSection('General');
       els.service = addSettingsSwitch(body, 'asga-set-service', 'Enable Unraid Modern App Store', 'enabled', 'disabled');
       els.notif = addSettingsSwitch(body, 'asga-set-notif', 'Enable Notifications', 'enabled', 'disabled');
-      els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Hide incompatible apps', 'yes', 'no');
+      els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Incompatible Apps Filter', 'yes', 'no');
       els.hideLang = addLanguageFilter(body);
 
       // token: a password input that never carries the saved secret (the
@@ -5690,7 +5711,7 @@
       els.token = tokInput; els.clearWrap = clearWrap;
 
       var row1 = addRow();
-      els.scanDays = addSettingsSelect(row1, 'asga-set-scandays', 'Trending refresh', [
+      els.scanDays = addSettingsSelect(row1, 'asga-set-scandays', 'Trending Refresh', [
         { v: '6h', label: 'Every 6 hours' }, { v: '12h', label: 'Every 12 hours' },
         { v: '1', label: 'Every day' }, { v: '2', label: 'Every 2 days' },
         { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' },
@@ -5703,19 +5724,19 @@
       var sortSel = document.createElement('select');
       sortSel.className = 'asga-settings-select';
       sortSel.innerHTML = sortOptionsHtml();
-      els.sort = addSettingsField(row1, 'asga-set-sort', 'Default sort', sortSel);
+      els.sort = addSettingsField(row1, 'asga-set-sort', 'Default Sort', sortSel);
       themeSettingsSelect(els.sort);
 
       var dataDirInput = document.createElement('input');
       dataDirInput.type = 'text';
       dataDirInput.className = 'asga-settings-input';
-      els.dataDir = addSettingsField(body, 'asga-set-datadir', 'Database directory', dataDirInput);
+      els.dataDir = addSettingsField(body, 'asga-set-datadir', 'Database Directory', dataDirInput);
 
       addSection('Cards');
       // The design and where its status label sits, side by side in one
       // field; the label picker shows for every design. Each select sits in its own span because the
       // themed button is inserted beside its select in the select's parent.
-      els.cardStyle = addSettingsSelect(body, 'asga-set-cardtheme', 'Card theme', CT_STYLES.map(function (t) { return { v: t[0], label: t[1] }; }));
+      els.cardStyle = addSettingsSelect(body, 'asga-set-cardtheme', 'Card Theme', CT_STYLES.map(function (t) { return { v: t[0], label: t[1] }; }));
       var pair = document.createElement('div');
       pair.className = 'asga-settings-pair';
       var styleBox = document.createElement('span');
@@ -5740,15 +5761,15 @@
       if (cornerBtn) { cornerBtn.title = 'Status label'; cornerBtn.setAttribute('aria-label', 'Status label'); }
 
       var row2 = addRow();
-      // Two to eight: more per row means smaller cards. The grid still drops
-      // columns on a window too narrow for the chosen count (see fitColumns).
+      // Two to MAX_COLS: more per row means smaller cards. fitColumns() hides
+      // the counts this window is too narrow for, so a wide monitor offers more.
       var colsOpts = [];
-      for (var ci = 2; ci <= 8; ci++) colsOpts.push({ v: String(ci), label: String(ci) });
-      els.cols = addSettingsSelect(row2, 'asga-set-cols', 'Cards per row', colsOpts);
+      for (var ci = 2; ci <= MAX_COLS; ci++) colsOpts.push({ v: String(ci), label: String(ci) });
+      els.cols = addSettingsSelect(row2, 'asga-set-cols', 'Cards per Row', colsOpts);
       themeSettingsSelect(els.cols);
-      fitColumns(); // grey out the counts this window cannot show, before the saved settings arrive
+      fitColumns(); // hide the counts this window cannot show, before the saved settings arrive
       // accent: the select, and the colour well beside it when Custom
-      els.accentMode = addSettingsSelect(row2, 'asga-set-accentmode', 'Accent colour', [
+      els.accentMode = addSettingsSelect(row2, 'asga-set-accentmode', 'Accent Colour', [
         { v: 'system', label: 'Unraid' }, { v: 'custom', label: 'Custom' }
       ]);
       var accentPair = document.createElement('div');
@@ -5771,12 +5792,12 @@
       accentPair.appendChild(colorRow);
       els.accentColor = colorIn; els.colorRow = colorRow;
 
-      els.names = addSettingsSelect(body, 'asga-set-names', 'App name case', [
+      els.names = addSettingsSelect(body, 'asga-set-names', 'App Name Case', [
         { v: 'theme', label: 'Theme default' }, { v: 'author', label: 'As the author wrote it' },
         { v: 'upper', label: 'ALL CAPS' }, { v: 'title', label: 'Title Case' }, { v: 'lower', label: 'lowercase' }
       ]);
       themeSettingsSelect(els.names);
-      els.motion = addSettingsSwitch(body, 'asga-set-motion', 'Card animations', 'on', 'off');
+      els.motion = addSettingsSwitch(body, 'asga-set-motion', 'Card Animations', 'on', 'off');
 
       // Live preview: the grid behind the drawer follows every change, and
       // Apply saves it; closing with changes asks first (askSaveSettings).
@@ -6218,6 +6239,15 @@
         clearTimeout(deb);
         deb = setTimeout(function () { applySearch(box.value); }, 120);
       });
+      // CA hangs an Awesomplete suggestion list on this box. Picking a
+      // suggestion writes the whole name into the box without an input event,
+      // so the grid stayed on the half typed before the pick ("unraid mod"
+      // under a box reading "unraid modern app store"). The pick, Enter and a
+      // plain change all read the box straight back.
+      var now = function () { clearTimeout(deb); setTimeout(function () { applySearch(box.value); }, 0); };
+      box.addEventListener('awesomplete-selectcomplete', now);
+      box.addEventListener('change', now);
+      box.addEventListener('keydown', function (e) { if (e.key === 'Enter') now(); });
       // CA's clear button empties the box with jQuery's .val(), which fires no
       // input event, so the grid stayed filtered on a query the user could no
       // longer see. The box is read back after CA's own handler has run.
