@@ -244,9 +244,28 @@ _(Hide incompatible apps)_:
 > Community Applications marks a few dozen templates as not compatible with this Unraid version, and the grid shows them with a red Not compatible badge and no working Install. Yes drops them from every list except Installed Apps, the same as CA's own setting.
 
 _(Hide apps written in)_:
-: <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 16px;width:100%;max-width:820px;"><?php foreach (gas_languages() as $code => $label): ?><label style="white-space:nowrap;"><input type="checkbox" name="HIDE_LANGUAGES[]" value="<?= $code ?>"<?= in_array($code, $hidelanguages, true) ? ' checked' : '' ?>> <?= htmlspecialchars($label) ?></label><?php endforeach; ?></div>
+: <select id="gas-hidelang" size="1" onchange="gasLangRow()">
+    <?= mk_option($hidelanguages ? 'yes' : 'no', "no", "No") ?>
+    <?= mk_option($hidelanguages ? 'yes' : 'no', "yes", "Yes") ?>
+  </select>
 
-> Hides apps whose name and description are written in the languages you tick, from every list except Installed Apps. It reads only the text on the card, so an app with an English description but a foreign interface still shows. The list is every language Unraid has a language pack for. Ukrainian is told apart by its own letters, and other Cyrillic text (Bulgarian, Serbian) counts as Russian. The Unraid language packs are never hidden. Nothing is ticked by default.
+_(Languages)_:
+: <div id="gas-langgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 16px;width:100%;max-width:820px;"><?php foreach (gas_languages() as $code => $label): ?><label style="white-space:nowrap;"><input type="checkbox" name="HIDE_LANGUAGES[]" value="<?= $code ?>"<?= in_array($code, $hidelanguages, true) ? ' checked' : '' ?>> <?= htmlspecialchars($label) ?></label><?php endforeach; ?></div>
+
+> Yes hides apps whose name and description are written in the languages you tick, from every list except Installed Apps. It reads only the text on the card, so an app with an English description but a foreign interface still shows. The list is every language Unraid has a language pack for. Ukrainian is told apart by its own letters, and other Cyrillic text (Bulgarian, Serbian) counts as Russian. The Unraid language packs are never hidden.
+
+<script>
+// The Languages row shows only while Hide apps written in is Yes. Its boxes
+// are disabled while hidden, so a save with No posts none and clears the list.
+function gasLangRow() {
+  var on = document.getElementById('gas-hidelang').value === 'yes';
+  var grid = document.getElementById('gas-langgrid');
+  var dd = grid.closest('dd'), dt = dd && dd.previousElementSibling;
+  [dd, dt].forEach(function (el) { if (el) el.style.display = on ? '' : 'none'; });
+  grid.querySelectorAll('input').forEach(function (i) { i.disabled = !on; });
+}
+gasLangRow();
+</script>
 
 _(Database directory)_:
 : <input type="text" name="DATA_DIR" value="<?= htmlspecialchars($datadir) ?>" style="width:520px;max-width:90%;" spellcheck="false">
