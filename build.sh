@@ -110,6 +110,12 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- New setting, Hide apps written in: pick any of the 24 languages Unraid has
+  a language pack for, and apps whose name and description are written in
+  them drop out of the grid. Off by default. Installed apps and the Unraid
+  language packs always show. Thanks to joshmans for the original version.
+
+##2026.12.07a
 - The star refresh schedule now has Every 6 hours, Every 12 hours and Off
   options. Off still checks hourly for newly published apps.
 - Refresh everything is now allowed once an hour instead of once every 3
