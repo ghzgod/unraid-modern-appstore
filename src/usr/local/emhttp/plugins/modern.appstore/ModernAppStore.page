@@ -31,8 +31,12 @@ if ($_POST) {
         $cardaccent    = $_POST['CARD_ACCENT'] ?? 'system';
         $cardmotion    = $_POST['CARD_MOTION'] ?? 'on';
         $cardnames     = $_POST['CARD_NAMES'] ?? 'theme';
-        $hidelanguages = $_POST['HIDE_LANGUAGES'] ?? [];
-        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames, $hidelanguages);
+        $titlesize     = $_POST['TITLE_SIZE'] ?? 'md';
+        $cardlogos     = $_POST['CARD_LOGOS'] ?? 'theme';
+        $langmode      = $_POST['LANG_MODE'] ?? 'no';
+        $menustyle     = $_POST['MENU_STYLE'] ?? 'theme';
+        $hidelanguages = ($langmode === 'no') ? [] : ($_POST['HIDE_LANGUAGES'] ?? []);
+        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames, $hidelanguages, $titlesize, $cardlogos, $langmode, $menustyle);
         gas_write_cron($gas_cron, $scandays);
         $gas_msg = "Settings saved.";
         if (trim($token) === '') {
@@ -58,12 +62,16 @@ $hidelanguages = ($cfg['hidelanguages'] === '') ? [] : explode(',', $cfg['hidela
 $cardtheme     = $cfg['cardtheme'];
 // the picker shows the design and where its status label sits: its own
 // place (''), a shaded corner (a) or a corner tab (b)
-$themestyle    = preg_match('/^(classic|A1|B1|B2|C1|D1|E)([ab])$/', $cardtheme, $tm) ? $tm[1] : $cardtheme;
+$themestyle    = preg_match('/^(classic|A1|B1|B2|C1|D1|E|G|S1|S2)([ab])$/', $cardtheme, $tm) ? $tm[1] : $cardtheme;
 $themecorner   = $tm[2] ?? '';
 $cardaccent    = $cfg['cardaccent'];
 $accentcustom  = ($cardaccent !== 'system');
+$accentmode    = $cardaccent === 'system' ? 'system' : (isset(gas_accent_presets()[$cardaccent]) ? $cardaccent : 'custom');
 $cardmotion    = $cfg['cardmotion'];
 $cardnames     = $cfg['cardnames'];
+$cardlogos     = $cfg['cardlogos'];
+$menustyle     = $cfg['menustyle'];
+$titlesize     = $cfg['titlesize'];
 
 $status = @json_decode(@file_get_contents($cfg['datadir'] . '/status.json'), true) ?: [];
 ?>
@@ -111,7 +119,7 @@ _(Refresh GitHub Trending Data)_:
     <?= mk_option($scandays, "2", "Every 2 days") ?>
     <?= mk_option($scandays, "3", "Every 3 days") ?>
     <?= mk_option($scandays, "7", "Every week") ?>
-    <?= mk_option($scandays, "off", "Off (new apps still fetched hourly)") ?>
+    <?= mk_option($scandays, "off", "Off") ?>
   </select>
 
 > How often every app's GitHub star count is fetched. A daily scan runs at 4am; the 6 and 12 hour schedules run through the day. Repos that have not changed since the last scan answer "not modified", which GitHub does not count against the 5,000 an hour token limit, so frequent scans are cheap on the API.
@@ -168,11 +176,9 @@ _(Card Theme)_:
     <?= mk_option($themestyle, "C1", "Movie poster") ?>
     <?= mk_option($themestyle, "D1", "Game cartridge") ?>
     <?= mk_option($themestyle, "E", "App Facts") ?>
-  </select>
-  <select id="gas-theme-corner" size="1" onchange="gasThemeSync()" title="Status label" aria-label="Status label">
-    <?= mk_option($themecorner, "", "Theme&rsquo;s own") ?>
-    <?= mk_option($themecorner, "a", "Shaded corner") ?>
-    <?= mk_option($themecorner, "b", "Corner tab") ?>
+    <?= mk_option($themestyle, "G", "GitHub") ?>
+    <?= mk_option($themestyle, "S1", "SpaceinvaderOne") ?>
+    <?= mk_option($themestyle, "S2", "SpaceinvaderOne V2") ?>
   </select>
   <input type="hidden" name="CARD_THEME" id="gas-theme-val" value="<?= htmlspecialchars($cardtheme) ?>">
 <script>
@@ -184,31 +190,50 @@ function gasThemeSync() {
   var corner = document.getElementById('gas-theme-corner').value;
   var medal = style === 'B1' || style === 'B2';
   document.getElementById('gas-theme-val').value = style + (medal ? (corner || 'a') : corner);
+  gasSiAccent();
+}
+// SpaceinvaderOne green is that theme's color, so only its two themes offer it
+function gasSiAccent() {
+  var si = /^S[12]$/.test(document.getElementById('gas-theme-style').value);
+  var acc = document.getElementById('gas-accent-mode');
+  if (!acc) return;
+  var g = acc.querySelector('option[value="3fdc3f"]');
+  if (g) { g.hidden = !si; g.disabled = !si; }
+  if (!si && acc.value === '3fdc3f') { acc.value = 'system'; gasAccentSync(); }
 }
 </script>
 
-> How each app card in the Apps grid is drawn. Classic is the original card. The second picker sets where the New, Updated, Trending and Rising label sits: in the theme's own place, a shaded corner, or a corner tab.
+> How each app card in the Apps grid is drawn. Classic is the original card. SpaceinvaderOne (his neon video headers) and SpaceinvaderOne V2 (his 2019 video intro) are fan tributes to the community's SpaceinvaderOne, not endorsed by him.
 
-_(Card Accent Colour)_:
-: <select id="gas-accent-mode" size="1" onchange="gasAccentSync()">
-    <?= mk_option($accentcustom ? 'custom' : 'system', "system", "Unraid") ?>
-    <?= mk_option($accentcustom ? 'custom' : 'system', "custom", "Custom") ?>
+_(Status Label)_:
+: <select id="gas-theme-corner" size="1" onchange="gasThemeSync()">
+    <?= mk_option($themecorner, "", "Default") ?>
+    <?= mk_option($themecorner, "a", "Shaded corner") ?>
+    <?= mk_option($themecorner, "b", "Corner tab") ?>
   </select>
-  <input type="color" id="gas-accent-pick" value="#<?= $accentcustom ? htmlspecialchars($cardaccent) : '3fa34d' ?>"<?= $accentcustom ? '' : ' style="display:none"' ?> onchange="gasAccentSync()">
+
+> Where the New, Updated, Trending and Rising label sits on a card: Default puts it in the theme's own place, or pick a shaded corner or a corner tab.
+
+_(Theme Accent)_:
+: <select id="gas-accent-mode" size="1" onchange="gasAccentSync()">
+<?php foreach (gas_accent_presets() as $pv => $pl) echo mk_option($accentmode, $pv, $pl); ?>
+  </select>
+  <input type="color" id="gas-accent-pick" value="#<?= $accentmode === 'custom' ? htmlspecialchars($cardaccent) : 'ff8c2f' ?>"<?= $accentmode === 'custom' ? '' : ' style="display:none"' ?> onchange="gasAccentSync()">
   <input type="hidden" name="CARD_ACCENT" id="gas-accent-val" value="<?= htmlspecialchars($cardaccent) ?>">
 <script>
-// One hidden field carries the saved value: "system", or the picker's hex
-// without the "#". The picker only shows while Custom is chosen.
+// One hidden field carries the saved value: "system", or a hex without the
+// "#", either a preset's or the picker's. The picker only shows for Custom.
 function gasAccentSync() {
   var mode = document.getElementById('gas-accent-mode').value;
   var pick = document.getElementById('gas-accent-pick');
   pick.style.display = (mode === 'custom') ? '' : 'none';
   document.getElementById('gas-accent-val').value =
-    (mode === 'custom') ? pick.value.replace('#', '').toLowerCase() : 'system';
+    (mode === 'custom') ? pick.value.replace('#', '').toLowerCase() : mode;
 }
+gasSiAccent();
 </script>
 
-> The highlight colour used by the card themes. Unraid follows your Unraid theme's accent.
+> The highlight color the card themes use. Theme default is each theme's own: your Unraid accent on most, cyan neon on SpaceinvaderOne, his yellow on SpaceinvaderOne V2. On the SpaceinvaderOne themes this color is the neon itself.
 
 _(Card Animations)_:
 : <select name="CARD_MOTION" size="1">
@@ -221,13 +246,40 @@ _(Card Animations)_:
 _(App Name Case)_:
 : <select name="CARD_NAMES" size="1">
     <?= mk_option($cardnames, "theme", "Theme default") ?>
-    <?= mk_option($cardnames, "author", "As the author wrote it") ?>
+    <?= mk_option($cardnames, "author", "Author default") ?>
     <?= mk_option($cardnames, "upper", "ALL CAPS") ?>
     <?= mk_option($cardnames, "title", "Title Case") ?>
     <?= mk_option($cardnames, "lower", "lowercase") ?>
   </select>
 
 > How app names show on the cards. Theme default keeps each theme's own style (the movie poster is all caps).
+
+_(App Logos)_:
+: <select name="CARD_LOGOS" size="1">
+    <?= mk_option($cardlogos, "theme", "Theme logo") ?>
+    <?= mk_option($cardlogos, "framed", "Theme logo V2") ?>
+    <?= mk_option($cardlogos, "plain", "Default logo") ?>
+  </select>
+
+> How app logos show on the card themes. Theme logo uses each theme's own treatment, like the neon tubes on SpaceinvaderOne. Theme logo V2 shows the real logo on a dark tile framed in the theme accent. Default logo shows every logo as its author made it.
+
+_(Side Menu Styling)_:
+: <select name="MENU_STYLE" size="1">
+    <?= mk_option($menustyle, "theme", "On") ?>
+    <?= mk_option($menustyle, "off", "Off") ?>
+  </select>
+
+> Styles the Apps page's left menu to match the card theme: its colors, and the current page's marker. Off keeps the menu's plain look.
+
+_(App Name Size)_:
+: <select name="TITLE_SIZE" size="1">
+    <?= mk_option($titlesize, "md", "Theme default") ?>
+<?php foreach (gas_title_sizes() as $px): ?>
+    <?= mk_option($titlesize, $px, "$px px") ?>
+<?php endforeach; ?>
+  </select>
+
+> How large app names are drawn, on every card theme including Classic. Theme default is each theme's own size; a name too long for its card still shrinks to fit.
 
 _(Incompatible Apps Filter)_:
 : <select name="HIDE_INCOMPATIBLE" size="1">
@@ -238,15 +290,16 @@ _(Incompatible Apps Filter)_:
 > Community Applications marks a few dozen templates as not compatible with this Unraid version, and the grid shows them with a red Not compatible badge and no working Install. Yes drops them from every list except Installed Apps, the same as CA's own setting.
 
 _(Language Filter)_:
-: <select id="gas-hidelang" size="1" onchange="gasLangRow()">
-    <?= mk_option($hidelanguages ? 'yes' : 'no', "no", "No") ?>
-    <?= mk_option($hidelanguages ? 'yes' : 'no', "yes", "Yes") ?>
+: <select id="gas-hidelang" name="LANG_MODE" size="1" onchange="gasLangRow()">
+    <?= mk_option($hidelanguages ? $cfg['langmode'] : 'no', "no", "Off") ?>
+    <?= mk_option($hidelanguages ? $cfg['langmode'] : 'no', "hide", "Exclude") ?>
+    <?= mk_option($hidelanguages ? $cfg['langmode'] : 'no', "only", "Include") ?>
   </select>
 
 _(Languages)_:
 : <div id="gas-langgrid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 16px;width:100%;max-width:820px;"><?php foreach (gas_languages() as $code => $label): ?><label style="white-space:nowrap;"><input type="checkbox" name="HIDE_LANGUAGES[]" value="<?= $code ?>"<?= in_array($code, $hidelanguages, true) ? ' checked' : '' ?>> <?= htmlspecialchars($label) ?></label><?php endforeach; ?></div>
 
-> Yes hides apps whose name and description are written in the languages you tick, from every list except Installed Apps. It reads only the text on the card, so an app with an English description but a foreign interface still shows. The list is every language Unraid has a language pack for. Ukrainian is told apart by its own letters, and other Cyrillic text (Bulgarian, Serbian) counts as Russian. The Unraid language packs are never hidden.
+> Exclude hides apps whose name and description are written in the languages you tick; Include hides every other app. Either way it applies to every list except Installed Apps. It reads only the text on the card, so an app with an English description but a foreign interface still shows. The list is every language Unraid has a language pack for. Ukrainian is told apart by its own letters, and other Cyrillic text (Bulgarian, Serbian) counts as Russian. The Unraid language packs are never hidden.
 
 <script>
 // Lists only the counts this window can show at the smallest readable card
@@ -273,7 +326,7 @@ _(Languages)_:
 // The Languages row shows only while Language Filter is Yes. Its boxes
 // are disabled while hidden, so a save with No posts none and clears the list.
 function gasLangRow() {
-  var on = document.getElementById('gas-hidelang').value === 'yes';
+  var on = document.getElementById('gas-hidelang').value !== 'no';
   var grid = document.getElementById('gas-langgrid');
   var dd = grid.closest('dd'), dt = dd && dd.previousElementSibling;
   [dd, dt].forEach(function (el) { if (el) el.style.display = on ? '' : 'none'; });

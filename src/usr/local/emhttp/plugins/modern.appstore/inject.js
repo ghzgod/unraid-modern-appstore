@@ -39,6 +39,7 @@
     // language codes (see gas_languages in config.php) whose apps the grid
     // hides; empty by default
     var hideLangs = new Set();
+    var langMode = 'hide';   // 'hide' the chosen languages, or show 'only' them
     // maintainer name (lowercased) -> { apps, stars }, built from APPS on
     // first use and dropped whenever APPS or a star count changes
     var REP = null;
@@ -59,6 +60,9 @@
     // Unraid's own container editor) instead of an inert Installed marker.
     // From pinned.php; empty for plugins, which have no container to edit.
     var installedEdit = null;
+    // Updates Unraid has found and not yet applied (pinned.php): container
+    // names keyed by exact image:tag, and plugin files keyed by stripped name.
+    var dockerUpd = {}, pluginUpd = {};
     // Installed plugins, keyed by the .plg filename they occupy, plus the
     // punctuation-stripped form of the same name for the handful of feed
     // templates spelled with different separators. Both come from
@@ -115,6 +119,26 @@
         return t.length >= 4 && !!installedPluginTitles && installedPluginTitles.has(t);
       }
       return !!(a.ri && installedSet && installedSet.has(stripTag(a.ri)));
+    }
+    // An image reference keyed the way Unraid's update-status file keys it;
+    // the same rules as gas_image_ref() in pinned.php.
+    function imageRef(r) {
+      r = String(r || '').toLowerCase().trim().replace(/^(index\.)?docker\.io\//, '').replace(/@.*$/, '');
+      if (r.slice(r.lastIndexOf('/') + 1).indexOf(':') < 0) r += ':latest';
+      if (r.indexOf('/') < 0) r = 'library/' + r;
+      return r;
+    }
+    // The update waiting for an installed app, or null. A container matches
+    // only on its exact image and tag, so the other listings of the same app
+    // (another publisher's image, another tag) never offer it.
+    function appUpdate(a) {
+      if (!a || !isInstalled(a)) return null;
+      if (a.ty === 'plugin') {
+        var f = pluginUpd[String(a.pk || '').toLowerCase().replace(/[^a-z0-9]/g, '')];
+        return f ? { kind: 'plugin', target: f } : null;
+      }
+      var names = a.ri && dockerUpd[imageRef(a.ri)];
+      return names && names.length ? { kind: 'docker', target: names.join('*') } : null;
     }
     // The user template of an installed Docker container, for the Edit link.
     // Only Docker apps have one: a plugin's "installed" record is a .plg name,
@@ -218,6 +242,8 @@
           pinnedSet = new Set((j && j.pinned) || []);
           installedSet = new Set((j && j.installed) || []);
           installedEdit = (j && j.installedEdit) || {};
+          dockerUpd = (j && j.dockerUpd) || {};
+          pluginUpd = (j && j.pluginUpd) || {};
           installedPlugins = new Set((j && j.plugins) || []);
           installedPluginsNorm = new Set((j && j.pluginsNorm) || []);
           installedPluginTitles = new Set((j && j.pluginTitles) || []);
@@ -255,7 +281,7 @@
     var UN_MARK = '<svg class="asga-un-mark" viewBox="0 0 133.52 76.97" aria-hidden="true"><path d="M0 19.24h6.54v38.49H0zM15.87 45.84h6.54v23.78h-6.54zM31.74 62.27h6.55v14.73h-6.55zM47.62 45.84h6.54v23.78h-6.54zM63.49 19.24h6.51v38.49h-6.51zM79.36 7.35h6.54v23.79h-6.54zM95.23 0h6.54v14.7h-6.54zM111.1 7.35h6.55v23.79h-6.55zM127 19.24h6.52v38.49H127z"/></svg>';
     // The card date footer's two icons (Change: icon + age, full date moved to
     // the tooltip). Same currentColor pattern as GH_MARK/UN_MARK above, so both
-    // follow the theme rather than carrying a fixed colour of their own.
+    // follow the theme rather than carrying a fixed color of their own.
     var CAL_ICON = '<svg class="asga-ficon" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>';
     // A clock face, not the curved-arrow-and-clock "history" glyph this used to
     // be. That one is the same mark every UI uses for refresh or undo, so on a
@@ -277,15 +303,15 @@
     // plus the one unit the 2px stroke adds on each side, squared so nothing
     // stretches, and taken from getBBox() rather than worked out by hand.
     //
-    // Several of these glyphs are also not centred in their own viewBox: a tag's ink
-    // runs y=3 to y=20 and a docker whale's y=5 to y=20, so their centres land
-    // at 11.5 and 12.5 against a box whose centre is 12. Box-centring the
+    // Several of these glyphs are also not centered in their own viewBox: a tag's ink
+    // runs y=3 to y=20 and a docker whale's y=5 to y=20, so their centers land
+    // at 11.5 and 12.5 against a box whose center is 12. Box-centering the
     // element then still leaves the drawing half a unit off, which measured
     // 0.69px high on the category line beside its text. The correction is the
     // viewBox's own min-y rather than edits to the path data, since it moves
     // the whole drawing by an exact amount and cannot introduce an arithmetic
     // slip across a dozen coordinates. Verified with getBBox() afterwards:
-    // every icon's ink centre reads 12.
+    // every icon's ink center reads 12.
     // The footer's star and download figures used to be literal text glyphs
     // (a ★ and a ⤓), which render at the font's own size and sit on the text
     // baseline, so they could never match the two fixed 12px SVG date icons
@@ -323,6 +349,10 @@
     // statements, one an offer to check and the other news of a result.
     // Built to the same 14px/28px shape as ISSUE_ICON just above, so the two
     // sit as a matched pair in the About panel's header cluster.
+    // a box with an arrow leaving it: go to another page
+    // Info glyph for the settings header button that swaps the drawer to About and help
+    var INFO_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 7.5v.01"/></svg>';
+    var OPEN_PAGE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6"/><path d="M20 4l-9 9"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></svg>';
     var UPDATE_CHECK_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 12a8.5 8.5 0 1 1-2.49-6.01"/><path d="M20.5 4.2v4.8h-4.8"/></svg>';
     // /issues/new/choose rather than /issues/new, so GitHub offers this
     // repo's own issue templates instead of a blank form. No query string:
@@ -444,7 +474,7 @@
     // which sends no CORS header, so drawing one to a canvas taints it and the
     // pixels cannot be read back; icontone.php reads them server side instead.
     // Every answer is held in localStorage, so a second visit asks for nothing.
-    // Each answer now also carries a representative colour of the icon, which
+    // Each answer now also carries a representative color of the icon, which
     // paintTone hands to the tile's strip.
     var TONE_KEY = 'asga_icontone_v10';
     var TONE_DARK = 78;   // 0-255 mean luminance; below this needs a plate
@@ -460,13 +490,13 @@
     var toneTimer = null;
     function paintTone(img, val) {
       if (val == null || val === -1) return;
-      // a themed card's icon is fitted and coloured by its own code
+      // a themed card's icon is fitted and colored by its own code
       if (img.dataset && img.dataset.ctIcon === '1') { ctPaintTone(img, val); return; }
       var lum = Array.isArray(val) ? val[0] : val;
       var col = Array.isArray(val) ? val[1] : '';
       if (Array.isArray(val)) fitIconInk(img, val[2]);
       if (lum >= 0) img.dataset.tone = (lum < TONE_DARK) ? 'dark' : 'lit';
-      // the strip wears the icon's own colour, so the card's top reads as the
+      // the strip wears the icon's own color, so the card's top reads as the
       // app rather than as its kind
       var rgb = hexToRgb(col);
       if (rgb) {
@@ -485,12 +515,12 @@
       if (!col || !/^[0-9a-f]{6}$/i.test(col)) return '';
       return parseInt(col.slice(0, 2), 16) + ', ' + parseInt(col.slice(2, 4), 16) + ', ' + parseInt(col.slice(4, 6), 16);
     }
-    // The strip's colour, asked for by icon URL rather than waited for on the
+    // The strip's color, asked for by icon URL rather than waited for on the
     // picture. Tones are keyed by that URL and most of them are already in
     // storage by the time a card is built, so the answer is usually there for
     // the asking, and asking is what keeps a strip from depending on when its
     // icon loads. Icons are lazy: below the fold one does not load until it is
-    // scrolled to, so a strip that waited for the load event stayed grey for
+    // scrolled to, so a strip that waited for the load event stayed gray for
     // every card the reader had not reached yet, and a card whose icon was
     // cached could be painted before it had a strip to paint. Both are the same
     // dependency, and this removes it.
@@ -511,7 +541,7 @@
     // than a small one.
     var ICON_INK_PAD = 0.05;
     var ICON_INK_MAX = 2.4;
-    // Scale and centre an icon on the artwork icontone.php found inside it,
+    // Scale and center an icon on the artwork icontone.php found inside it,
     // rather than on the canvas it was saved with. Two icons that differ only
     // in how much empty margin their author baked in then land on the card at
     // the same size, with the same gap to the plate's edge.
@@ -523,7 +553,7 @@
     // whatever is painted behind it too.
     function fitIconInk(img, box) {
       if (!img || !img.dataset || img.dataset.asgaCardIcon !== '1') return;
-      // 'svg' means icontone.php could not rasterise this one and is asking
+      // 'svg' means icontone.php could not rasterize this one and is asking
       // the browser, which draws it anyway, to measure it instead.
       if (box === 'svg') { measureSvgInk(img); return; }
       if (!Array.isArray(box) || box.length !== 4) return;
@@ -641,7 +671,7 @@
     }
     // A -1 answer means the server could not fetch or read the icon just
     // then. It is kept for this page load so the tile is not asked about on
-    // every render, and never written to storage: one bad batch used to grey
+    // every render, and never written to storage: one bad batch used to gray
     // every strip in it for good in that browser.
     function keepableTones() {
       var out = {};
@@ -670,7 +700,7 @@
             delete tonePending[u];
           });
           // lum here still holds whatever icontone.php answered: -1 on
-          // failure, or the [luminance, colour, artwork box] record, both
+          // failure, or the [luminance, color, artwork box] record, both
           // handled by paintTone.
           // The -1 answers stay in toneMap for this page load only and are
           // left out of what goes to storage.
@@ -718,7 +748,7 @@
           relabelYearSorts();
           if (j && j.docker) docker = j.docker;
           // same validity test optFor() already backs the saved-sort read with,
-          // so a config value the grid doesn't recognise is silently ignored
+          // so a config value the grid doesn't recognize is silently ignored
           // rather than handed straight to view.sort
           if (j && j.defaultSort && optFor(j.defaultSort).v === j.defaultSort) defaultSort = j.defaultSort;
           if (j) {
@@ -728,6 +758,7 @@
             ctSaved(j);
             hideIncompatible = !!j.hideIncompatible;
             hideLangs = new Set(j.hideLanguages || []);
+            langMode = j.langMode === 'only' ? 'only' : 'hide';
             fitColumns();
           }
           if (j) { stamps.feed = j.feedAt || 0; stamps.scan = j.scanAt || 0; updateStamp(); }
@@ -815,7 +846,7 @@
       // Against cf this substring test is CA's own /category/i filter, down to
       // a parent like "MediaApp:" picking up every "MediaApp:Video" app. ct
       // stays as the fallback so a cached payload from before cf existed
-      // degrades to the old behaviour instead of matching nothing at all.
+      // degrades to the old behavior instead of matching nothing at all.
       var c = (a.cf || a.ct || '').toLowerCase();
       cat = cat.toLowerCase();
       return c === cat || c.indexOf(cat) >= 0;
@@ -984,7 +1015,9 @@
     function langHidden(a) {
       if (!hideLangs.size || view.special === 'installed') return false;
       if (/(^|[\s,])Language($|[\s,])/.test(a.ct || '')) return false;
-      return hideLangs.has(appLang(a));
+      // text no rule recognizes as another language is English
+      var lg = appLang(a) || 'en';
+      return langMode === 'only' ? !hideLangs.has(lg) : hideLangs.has(lg);
     }
     function currentList() {
       var q = parseQuery(view.q);
@@ -1052,6 +1085,25 @@
       return wrap;
     }
 
+    // Runs Unraid's own update task, the one its Plugins and Docker pages
+    // start (openPlugin / openDocker in DefaultPageLayout), so the progress
+    // window and the log are Unraid's. When it finishes, the lists are read
+    // again and the cards redrawn, which turns Update back into Installed.
+    window.asgaUpdated = function () { loadViews(function () { render(); }); };
+    function updateApp(tile) {
+      var kind = tile.getAttribute('data-updkind'), t = tile.getAttribute('data-updtarget');
+      var n = tile.getAttribute('data-appname') || '';
+      if (!t) return;
+      if (kind === 'plugin') {
+        if (typeof openPlugin === 'function') openPlugin('plugin update ' + t, 'Installing Update: ' + n, '', 'asgaUpdated');
+        else openExt('/Plugins');
+        return;
+      }
+      if (typeof openDocker !== 'function') { openExt('/Docker'); return; }
+      var names = t.split('*');
+      if (!window.confirm('Update container' + (names.length > 1 ? 's' : '') + ': ' + names.join(', ') + '?')) return;
+      openDocker('update_container ' + names.map(encodeURIComponent).join('*'), 'Update container: ' + names.join(', '), '', 'asgaUpdated');
+    }
     function tileClick(e) {
       var el = e.target;
       var tile = el.closest ? el.closest('.asga-tile') : null;
@@ -1066,6 +1118,8 @@
         if (btn.classList.contains('asga-btn-installed')) return;
         if (btn.classList.contains('asga-install')) {
           installApp(tile);
+        } else if (btn.classList.contains('asga-appupd')) {
+          updateApp(tile);
         } else if (btn.classList.contains('asga-edit')) {
           // Unraid's own Docker page edits a container by navigating to
           // /Docker/UpdateContainer?xmlTemplate=edit:<template path> (its
@@ -1215,10 +1269,10 @@
         };
       });
       jq(document).ajaxSend(function (ev, xhr, o) {
-        // a pin, favourite, install or any other write can change what the
+        // a pin, favorite, install or any other write can change what the
         // drawer shows, so the memory is dropped; reads (get*) leave it
         var act = /(^|&)action=([^&]*)/.exec(typeof o.data === 'string' ? o.data : '');
-        if (/community\.applications\/include\/exec\.php/.test(o.url || '') && act && !/^get/.test(act[2])) drawerMemoClear();
+        if (/community\.applications\/include\/exec\.php/.test(o.url || '') && act && !String(act[2]).startsWith('get')) drawerMemoClear();
       });
       jq(document).ajaxComplete(function (ev, xhr, o) {
         if (!isDrawerPost(o) || xhr.status !== 200) return;
@@ -1302,7 +1356,7 @@
       var host = document.getElementById('sidenavContent');
       if (!host) return;
       // CA's answer can still land after the failsafe gave up; once it has
-      // replaced the failure panel the panel's centring goes with it.
+      // replaced the failure panel the panel's centering goes with it.
       if (host.classList.contains('asga-drawer-failed') && !host.querySelector('.asga-drawer-fail')) {
         host.classList.remove('asga-drawer-failed');
       }
@@ -1429,7 +1483,7 @@
     // now, which is what agent-zero's does. The page-wide error handler then
     // paints the Docker question mark over the failure, and because .screen is
     // a full-width rule that 200px placeholder is stretched across the whole
-    // drawer as a giant grey question mark, sitting under Additional
+    // drawer as a giant gray question mark, sitting under Additional
     // Requirements where it reads as part of the requirement. Clicking it opens
     // a lightbox onto the same 404, so it looks broken twice.
     //
@@ -1632,7 +1686,7 @@
     // because a <br> ends the line but does not restart the collapsing the way
     // the start of a block does. The indent was CA's rendering of the author's
     // plain-text layout, not something the author asked the drawer to draw, so
-    // every line here begins at the margin its neighbours begin at.
+    // every line here begins at the margin its neighbors begin at.
     function trimLineStarts(el) {
       var first = el.firstChild;
       while (first && first.nodeType === 1 && first.firstChild) first = first.firstChild;
@@ -1985,7 +2039,7 @@
       return null;
     }
     // Every app this maintainer publishes, as a scrollable list in place of the
-    // repository bio. The catalogue is already in memory, so this needs no
+    // repository bio. The catalog is already in memory, so this needs no
     // request: the grid's own records carry the maintainer key (rn) that CA's
     // drawer is keyed by.
     // Twitter is X, and has been since 2023. CA still labels the link Twitter
@@ -2004,7 +2058,7 @@
     }
     // Every app the open profile drawer's maintainer publishes. CA keys this
     // drawer by the repository name it prints as the title, and the grid's own
-    // records carry that same key in rn, so the catalogue in memory answers
+    // records carry that same key in rn, so the catalog in memory answers
     // this without a request.
     function repoApps() {
       var nameEl = document.querySelector('#sidenavContent .popupName');
@@ -2143,7 +2197,7 @@
       });
     }
     // CA runs every label in this table through its own tr(), so a row is
-    // recognised by asking tr() the same question rather than by matching the
+    // recognized by asking tr() the same question rather than by matching the
     // English text, which would find nothing on a server in any other language.
     // Shared by setRepoRow and dropRepoRowIfZero, which used to each run this
     // same scan on their own.
@@ -2272,7 +2326,7 @@
       }
 
       // See All Apps reads Show All Apps, to pair with the Show App button on
-      // each row of the list below: one shows the whole catalogue filtered to
+      // each row of the list below: one shows the whole catalog filtered to
       // this maintainer, the other shows a single app.
       var allBtn = document.querySelector('#sidenavContent .ca_repoSearchPopUp');
       if (allBtn && /see all apps/i.test(allBtn.textContent)) allBtn.textContent = 'Show All Apps';
@@ -2423,7 +2477,7 @@
     }
     // Five sections of this drawer arrive as a bare heading with loose text
     // sitting under it, while every other section (Description, Maintainer,
-    // Details, Spotlight, the moderator comment) sits inside a grey card, so
+    // Details, Spotlight, the moderator comment) sits inside a gray card, so
     // the drawer read as two different designs stacked on top of each other.
     // CA emits Additional Requirements, the Trends chart, a changelog, the
     // Template Errors block and the maintainer profile's Statistics table as
@@ -2780,7 +2834,10 @@
       var a = null;
       for (var i = 0; i < APPS.length; i++) { if (APPS[i].p === p) { a = APPS[i]; break; } }
       if (!a) return;
-      if (tile.classList.contains('asga-ct')) { ctRebuildTile(tile, a); return; }
+      if (tile.classList.contains('asga-ct')) {
+        if (tile.getAttribute('data-ctadd') !== String(ctAddedTs(a))) ctRebuildTile(tile, a);
+        return;
+      }
       var fresh = addedSpan(a, true);
       if (!fresh) { if (old) old.remove(); return; }
       if (old) old.replaceWith(fresh);
@@ -2823,7 +2880,7 @@
         return g;
       }
       // Nothing anywhere holds it. The field stays rather than the card growing
-      // a gap its neighbours do not have, and it says so plainly instead of
+      // a gap its neighbors do not have, and it says so plainly instead of
       // printing the date CA manufactures for these.
       if (resolved !== undefined) {
         var u = document.createElement('span');
@@ -2952,7 +3009,7 @@
     }
     // ---- card themes ----
     //
-    // Nine designs for the app cards, picked in Settings. 'classic' is the
+    // Eleven designs for the app cards, picked in Settings. 'classic' is the
     // card makeTile() has always drawn; the rest are built by CT_BUILD[key],
     // one function each, from the same data. Every class they use is
     // prefixed ct- and every rule for them is scoped under .asga-ct (see
@@ -2968,7 +3025,10 @@
       ['B2b', 'Medal citation: corner tab'],
       ['C1', 'Movie poster'],
       ['D1', 'Game cartridge'],
-      ['E', 'App Facts']
+      ['E', 'App Facts'],
+      ['G', 'GitHub'],
+      ['S1', 'SpaceinvaderOne'],
+      ['S2', 'SpaceinvaderOne V2']
     ];
     // What the pickers show: one entry per design, and a second Corner label
     // choice beside it for the two medal designs, which come in a shaded
@@ -2976,16 +3036,16 @@
     // above (B1a, B2b...), so no saved setting changes meaning.
     var CT_STYLES = [
       ['classic', 'Classic'], ['A1', 'Trading card'], ['B1', 'Medal ribbon'], ['B2', 'Medal citation'],
-      ['C1', 'Movie poster'], ['D1', 'Game cartridge'], ['E', 'App Facts']
+      ['C1', 'Movie poster'], ['D1', 'Game cartridge'], ['E', 'App Facts'], ['G', 'GitHub'], ['S1', 'SpaceinvaderOne'],
+      ['S2', 'SpaceinvaderOne V2']
     ];
-    var CT_CORNERS = [['a', 'Shaded corner'], ['b', 'Corner tab']];
     function ctHasCorner(style) { return style === 'B1' || style === 'B2'; }
     // The status label (New, Updated, Trending, Rising) can sit in each
     // design's own place ('') or in a shaded corner (a) or corner tab (b),
     // on every design. The choice rides on the saved key as a last letter
     // (Ea, C1b, classica); a medal has no place of its own, so its '' is a.
-    var CT_LABELS = [['', 'Theme\u2019s own'], ['a', 'Shaded corner'], ['b', 'Corner tab']];
-    var CT_LBL_RE = /^(classic|A1|C1|D1|E)([ab])$/;
+    var CT_LABELS = [['', 'Default'], ['a', 'Shaded corner'], ['b', 'Corner tab']];
+    var CT_LBL_RE = /^(classic|A1|C1|D1|E|G|S1|S2)([ab])$/;
     function ctSplit(key) {
       if (key.length === 3 && ctHasCorner(key.slice(0, 2))) return [key.slice(0, 2), key.slice(2)];
       var m = CT_LBL_RE.exec(key);
@@ -3004,7 +3064,93 @@
     // how app names are cased: theme | author | upper | title | lower
     var CT_NAMES = ['theme', 'author', 'upper', 'title', 'lower'];
     var cardNames = 'theme', savedNames = 'theme';
+    var cardLogos = 'theme', savedLogos = 'theme';
+    // Side Menu Styling: the left menu wears the card theme ('theme') or not
+    var menuStyle = 'theme', savedMenu = 'theme';
+    function ctMenuOr(v) { return v === 'off' ? 'off' : 'theme'; }
+    function ctLogosOr(v) { return v === 'plain' || v === 'framed' ? v : 'theme'; }
+    // Default logo swaps every theme's logo treatment for the logo as its
+    // author made it: the neon slots get the plain icon, the plates go clear.
+    // Theme logo V2 (framed) puts the real logo in the SpaceinvaderOne
+    // themes' slot instead of the neon, on a plate ringed in the accent;
+    // every other theme gets a dark accent-ringed tile (inject.css).
+    function ctLogoClass() {
+      document.body.classList.toggle('asga-logos-plain', cardLogos === 'plain');
+      document.body.classList.toggle('asga-logos-framed', cardLogos === 'framed');
+    }
+    function ctSetLogos(v) {
+      v = ctLogosOr(v);
+      var changed = v !== cardLogos;
+      cardLogos = v;
+      ctLogoClass();
+      if (changed) {
+        var y = window.scrollY;
+        render(); fitTitles();
+        try { window.scrollTo(0, y); } catch (e) {}
+      }
+    }
     function ctNamesOr(v) { return CT_NAMES.indexOf(v) >= 0 ? v : 'theme'; }
+    // How large app names are drawn, in pixels, on every design: 'md' keeps
+    // the design's own size, a number sets that exact size. The themed
+    // designs size the whole name box with zoom (so its line height and
+    // reserved height follow), at target / the design's own size; the classic
+    // card sets the font size itself. config.php gas_title_sizes() lists the
+    // same sizes.
+    var CT_TSIZES = ['md', '12', '13', '14', '15', '16', '17', '18', '20', '22', '24', '26', '28', '30', '32', '36'];
+    var titleSize = 'md', savedTitleSize = 'md';
+    function ctTitleSizeOr(v) { v = String(v == null ? '' : v); return CT_TSIZES.indexOf(v) >= 0 ? v : 'md'; }
+    function ctSetTitleSize(v) {
+      v = ctTitleSizeOr(v);
+      var changed = v !== titleSize;
+      titleSize = v;
+      document.body.classList.toggle('asga-tsize-px', v !== 'md');
+      if (v === 'md') document.body.style.removeProperty('--asga-tpx');
+      else document.body.style.setProperty('--asga-tpx', v + 'px');
+      if (changed) fitTitles();
+    }
+    var CT_NAME_BOX = '.asga-ct :is(.ct-nm2, .ct-ttl, .ct-gn, .ct-st1, .ct-mt)';
+    // The design's own name size in px: the first name box measured with its
+    // zoom and any fitted size taken off, then both put back.
+    function ctNameBase(root) {
+      var box = (root || document).querySelector(CT_NAME_BOX);
+      if (box) {
+        var txt = box.firstElementChild || box, z = box.style.zoom, f = txt.style.fontSize;
+        box.style.zoom = '1'; txt.style.fontSize = '';
+        var px = parseFloat(getComputedStyle(txt).fontSize);
+        box.style.zoom = z; txt.style.fontSize = f;
+        return px || 0;
+      }
+      var nm = (root || document).querySelector('.asga-tile-name');
+      if (!nm) return 0;
+      var cls = document.body.classList.contains('asga-tsize-px'), fs = nm.style.fontSize;
+      document.body.classList.remove('asga-tsize-px'); nm.style.fontSize = '';
+      var b = parseFloat(getComputedStyle(nm).fontSize);
+      document.body.classList.toggle('asga-tsize-px', cls); nm.style.fontSize = fs;
+      return b || 0;
+    }
+    // the drawer's App Name Size select, whose Theme default entry names the
+    // current design's own size
+    var ctTsizeSel = null;
+    function ctApplyTitleZoom(root) {
+      if (!root) return;
+      var base = ctNameBase(root);
+      if (base && titleSize !== 'md') root.style.setProperty('--asga-tz', (parseFloat(titleSize) / base).toFixed(4));
+      else root.style.removeProperty('--asga-tz');
+      if (ctTsizeSel && base && root.id === 'asga-grid') {
+        var o = ctTsizeSel.options[0], t = 'Theme default (' + Math.round(base) + ' px)';
+        if (o.text !== t) { o.text = t; ctTsizeSel.value = ctTsizeSel.value; }
+      }
+    }
+    // The Theme Accent choices: each theme's own default, a few ready-made
+    // colors saved as their hex (config.php gas_accent_presets() lists the
+    // same ones), and Custom, which opens the color picker.
+    var CT_ACCENTS = [['system', 'Theme default'], ['ff8c2f', 'Unraid orange'], ['3fdc3f', 'SpaceinvaderOne green'], ['2de2e6', 'Cyan'], ['ff4fa3', 'Pink'],
+      ['b5e61d', 'Lime'], ['ffd429', 'Gold'], ['8b5cf6', 'Purple'], ['ff3b4e', 'Red'], ['custom', 'Custom']];
+    function ctAccentMode(acc) {
+      if (acc === 'system') return 'system';
+      for (var i = 1; i < CT_ACCENTS.length - 1; i++) if (CT_ACCENTS[i][0] === acc) return acc;
+      return 'custom';
+    }
     function ctSetNames(v) {
       v = ctNamesOr(v);
       var changed = v !== cardNames;
@@ -3039,16 +3185,51 @@
     function ctAccentVals() {
       if (cardAccent === 'system') return ['var(--brand-orange, #ff8c2f)', '#1d1b1b'];
       var v = [parseInt(cardAccent.slice(0, 2), 16), parseInt(cardAccent.slice(2, 4), 16), parseInt(cardAccent.slice(4, 6), 16)];
-      return ['#' + cardAccent, ctLum(v) > 150 ? '#1d1b1b' : '#fff'];
+      // the ink with the higher WCAG contrast on the accent: white on pink or
+      // red read at about 3:1, the dark ink at about 5:1
+      var rl = function (c) { c = c.map(function (x) { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+      var L = rl(v), dark = rl([29, 27, 27]);
+      return ['#' + cardAccent, (L + .05) / (dark + .05) >= 1.05 / (L + .05) ? '#1d1b1b' : '#fff'];
     }
-    function ctMarkGrid(grid) {
+    function ctMarkGrid(grid, theme) {
       if (!grid) return;
       grid.classList.toggle('asga-grid-ct', ctSplit(cardTheme)[0] !== 'classic');
+      grid.classList.toggle('asga-tint', cardAccent !== 'system');
       var v = ctAccentVals();
       grid.style.setProperty('--asga-card-accent', v[0]);
       grid.style.setProperty('--asga-card-accent-ink', v[1]);
+      var nn = ctNeonPair(theme);
+      grid.style.setProperty('--ct-neon', nn[0]);
+      grid.style.setProperty('--ct-neon2', nn[1]);
+      grid.style.setProperty('--ct-neon3', nn[2]);
+    }
+    // The left menu takes the card theme's family and accent: SpaceinvaderOne
+    // lights the current entry as a neon sign, GitHub marks it the way its
+    // own side nav does, and the other themes tint it in the card accent.
+    // which side menu and header dress each card theme takes (inject.css)
+    var CT_MENU_FAM = { classic: 'classic', A1: 'tc', B1: 'medal', B2: 'medal', C1: 'poster', D1: 'cart', E: 'facts', G: 'gh', S1: 'neon', S2: 'neon' };
+    var CT_MENU_ACC = { gh: '#4493f8' };
+    function ctMarkMenu() {
+      var b = document.body, base = ctSplit(cardTheme)[0];
+      // the header's controls (search, sort, toggle, settings) always follow
+      // the card theme; the side menu does unless Side Menu Styling is off
+      var cf = CT_MENU_FAM[base] || 'tint';
+      var fam = menuStyle === 'off' ? '' : cf;
+      if (cf) { b.setAttribute('data-asga-chrome', cf); b.setAttribute('data-asga-menu-t', base); }
+      else { b.removeAttribute('data-asga-chrome'); b.removeAttribute('data-asga-menu-t'); }
+      if (fam) b.setAttribute('data-asga-menu', fam); else b.removeAttribute('data-asga-menu');
+      var av = ctAccentVals();
+      // a picked accent is used as is; Theme default is the color the cards
+      // themselves mark with: the neon, GitHub's link blue, and Unraid's
+      // accent (the medals' corner, the poster's banner) on the rest
+      var acc = cf === 'neon' ? ctNeonPair(cardTheme)[0] : (cardAccent === 'system' && CT_MENU_ACC[cf]) || av[0];
+      b.style.setProperty('--asga-menu-acc', acc);
+      b.style.setProperty('--asga-menu-ink', av[1]);
+      if (cardAccent === 'system') b.removeAttribute('data-asga-acc'); else b.setAttribute('data-asga-acc', '1');
+      alignMenuGap();
     }
     function ctMarkAll() {
+      ctMarkMenu();
       ctMarkGrid(document.getElementById('asga-grid'));
       var repo = document.querySelectorAll('.asga-repo-grid');
       for (var i = 0; i < repo.length; i++) ctMarkGrid(repo[i]);
@@ -3061,11 +3242,18 @@
       savedAccent = ctAccentOr(j.cardAccent);
       savedMotion = j.cardMotion !== false;
       savedNames = ctNamesOr(j.cardNames);
+      savedLogos = ctLogosOr(j.cardLogos);
+      savedMenu = ctMenuOr(j.menuStyle);
+      savedTitleSize = ctTitleSizeOr(j.titleSize);
       if (settingsPanel && openDrawerNow === settingsPanel) return;
+      ctSetTitleSize(savedTitleSize);
       cardTheme = savedTheme; cardAccent = savedAccent;
       ctSetMotion(savedMotion);
       cardNames = savedNames;
       document.body.classList.toggle('asga-names-set', cardNames !== 'theme');
+      cardLogos = savedLogos;
+      ctLogoClass();
+      menuStyle = savedMenu;
       ctMarkAll();
     }
     // Show a theme and accent now. A new theme repaints the whole grid (no
@@ -3081,13 +3269,17 @@
       }
     }
     function ctReadLook(els) {
-      var custom = els.accentMode.value === 'custom';
-      return { theme: ctJoin(els.cardStyle.value, els.cardCorner.value), accent: custom ? (ctHexOr(els.accentColor.value) || 'system') : 'system', motion: els.motion.value !== 'off', names: ctNamesOr(els.names.value) };
+      var m = els.accentMode.value;
+      var accent = m === 'custom' ? (ctHexOr(els.accentColor.value) || 'system') : ctAccentOr(m);
+      return { theme: ctJoin(els.cardStyle.value, els.cardCorner.value), accent: accent, motion: els.motion.value !== 'off', names: ctNamesOr(els.names.value), logos: ctLogosOr(els.logos.value), tsize: ctTitleSizeOr(els.tsize.value) };
     }
     function ctRevertLook() {
       if (cardTheme !== savedTheme || cardAccent !== savedAccent) ctSetLook(savedTheme, savedAccent);
       if (cardMotion !== savedMotion) ctSetMotion(savedMotion);
       if (cardNames !== savedNames) ctSetNames(savedNames);
+      if (cardLogos !== savedLogos) ctSetLogos(savedLogos);
+      if (titleSize !== savedTitleSize) ctSetTitleSize(savedTitleSize);
+      if (menuStyle !== savedMenu) { menuStyle = savedMenu; ctMarkMenu(); }
       if (cardsPerRow !== savedCols) { cardsPerRow = savedCols; fitColumns(); fitTitles(); }
     }
 
@@ -3215,7 +3407,7 @@
       var f = function (n) { var k = (n + h / 30) % 12; return l - q * Math.max(-1, Math.min(k - 3, Math.min(9 - k, 1))); };
       return [f(0), f(8), f(4)].map(function (v) { return Math.round(v * 255); });
     }
-    // a colour from the name, for an app whose icon gives none
+    // a color from the name, for an app whose icon gives none
     function ctNameTone(s) {
       var h = 0;
       s = String(s || '');
@@ -3225,7 +3417,7 @@
     function ctSetTone(tile, v) {
       tile.style.setProperty('--ct-tone', v.join(','));
       tile.style.setProperty('--ct-ink', ctLum(v) > 165 ? '#1d1b1b' : '#fff');
-      // cartridge stats: the shell is the tone mixed 68% with grey. The stat
+      // cartridge stats: the shell is the tone mixed 68% with gray. The stat
       // text is a deep or a pale shade of that same shell (never flat black or
       // white), whichever reads with more contrast on it.
       var lin = function (c) { c /= 255; return c <= .03928 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4); };
@@ -3424,21 +3616,864 @@
         r('Updated', ctNil(d.vU), '<span class="ct-meter ct-nil"></span>') + r('Added', ctNil(d.vA), '<span class="ct-meter ct-nil"></span>') + '</div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
+    // GitHub (G): the app as its repository's card, on GitHub's dark
+    // palette. The repo slug sits above the app's own name, since one repo
+    // can carry several apps (11 AppFlowy templates share one), and the
+    // badges and repo row only print figures the catalog or GitHub hold.
+    var CT_OCT = {
+      info: '<path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/>',
+      pin: '<path d="m11.294.984 3.722 3.722a1.75 1.75 0 0 1-.504 2.826l-1.327.613a3.089 3.089 0 0 0-1.707 2.084l-.584 2.454c-.317 1.332-1.972 1.8-2.94.832L5.75 11.311 1.78 15.28a.749.749 0 1 1-1.06-1.06l3.969-3.97-2.204-2.204c-.968-.968-.5-2.623.832-2.94l2.454-.584a3.08 3.08 0 0 0 2.084-1.707l.613-1.327a1.75 1.75 0 0 1 2.826-.504ZM6.283 9.723l2.732 2.731a.25.25 0 0 0 .42-.119l.584-2.454a4.586 4.586 0 0 1 2.537-3.098l1.328-.613a.25.25 0 0 0 .072-.404l-3.722-3.722a.25.25 0 0 0-.404.072l-.613 1.328a4.584 4.584 0 0 1-3.098 2.537l-2.454.584a.25.25 0 0 0-.119.42l2.731 2.732Z"/>',
+      proj: '<path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"/>',
+      sup: '<path d="M1 2.75C1 1.784 1.784 1 2.75 1h10.5c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 13.25 12H9.06l-2.573 2.573A1.458 1.458 0 0 1 4 13.543V12H2.75A1.75 1.75 0 0 1 1 10.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h2a.75.75 0 0 1 .75.75v2.19l2.72-2.72a.749.749 0 0 1 .53-.22h4.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/>',
+      repo: '<path d="M2 2.5A2.5 2.5 0 0 1 4.5 0h8.75a.75.75 0 0 1 .75.75v12.5a.75.75 0 0 1-.75.75h-2.5a.75.75 0 0 1 0-1.5h1.75v-2h-8a1 1 0 0 0-.714 1.7.75.75 0 1 1-1.072 1.05A2.495 2.495 0 0 1 2 11.5Zm10.5-1h-8a1 1 0 0 0-1 1v6.708A2.486 2.486 0 0 1 4.5 9h8ZM5 12.25a.25.25 0 0 1 .25-.25h3.5a.25.25 0 0 1 .25.25v3.25a.25.25 0 0 1-.4.2l-1.45-1.087a.249.249 0 0 0-.3 0L5.4 15.7a.25.25 0 0 1-.4-.2Z"/>',
+      dl: '<path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/>',
+      issue: '<path d="M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/>',
+      fork: '<path d="M5 5.372v.878c0 .414.336.75.75.75h4.5a.75.75 0 0 0 .75-.75v-.878a2.25 2.25 0 1 1 1.5 0v.878a2.25 2.25 0 0 1-2.25 2.25h-1.5v2.128a2.251 2.251 0 1 1-1.5 0V8.5h-1.5A2.25 2.25 0 0 1 3.5 6.25v-.878a2.25 2.25 0 1 1 1.5 0ZM5 3.25a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Zm6.75.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Zm-3 8.75a.75.75 0 1 0-1.5 0 .75.75 0 0 0 1.5 0Z"/>',
+      law: '<path d="M8.75.75V2h.985c.304 0 .603.08.867.231l1.29.736c.038.022.08.033.124.033h2.234a.75.75 0 0 1 0 1.5h-.427l2.111 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.006.005-.01.01-.045.04c-.21.176-.441.327-.686.45C14.556 10.78 13.88 11 13 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L12.178 4.5h-.162c-.305 0-.604-.079-.868-.231l-1.29-.736a.245.245 0 0 0-.124-.033H8.75V13h2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5h2.5V3.5h-.984a.245.245 0 0 0-.124.033l-1.289.737c-.265.15-.564.23-.869.23h-.162l2.112 4.692a.75.75 0 0 1-.154.838l-.53-.53.529.531-.001.002-.002.002-.006.006-.016.015-.045.04c-.21.176-.441.327-.686.45C4.556 10.78 3.88 11 3 11a4.498 4.498 0 0 1-2.023-.454 3.544 3.544 0 0 1-.686-.45l-.045-.04-.016-.015-.006-.006-.004-.004v-.001a.75.75 0 0 1-.154-.838L2.178 4.5H1.75a.75.75 0 0 1 0-1.5h2.234a.249.249 0 0 0 .125-.033l1.288-.737c.265-.15.564-.23.869-.23h.984V.75a.75.75 0 0 1 1.5 0Zm2.945 8.477c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L13 6.327Zm-10 0c.285.135.718.273 1.305.273s1.02-.138 1.305-.273L3 6.327Z"/>',
+      edit: '<path d="M11.013 1.427a1.75 1.75 0 0 1 2.474 0l1.086 1.086a1.75 1.75 0 0 1 0 2.474l-8.61 8.61c-.21.21-.47.364-.756.445l-3.251.93a.75.75 0 0 1-.927-.928l.929-3.25c.081-.286.235-.547.445-.758l8.61-8.61Zm.176 4.823L9.75 4.81l-6.286 6.287a.253.253 0 0 0-.064.108l-.558 1.953 1.953-.558a.249.249 0 0 0 .108-.064Zm1.238-3.763a.25.25 0 0 0-.354 0L10.811 3.75l1.439 1.44 1.263-1.263a.25.25 0 0 0 0-.354Z"/>',
+      check: '<path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/>'
+    };
+    function ctOct(k) { return '<svg class="ct-oc" viewBox="0 0 16 16" aria-hidden="true">' + CT_OCT[k] + '</svg>'; }
+    function ctBadge(l, v, c) { return '<span class="ct-sb"><i>' + l + '</i><b class="' + c + '">' + ctEsc(v) + '</b></span>'; }
+    function ctBuildG(d) {
+      var a = d.a, rp = String(a.rp || ''), sl = rp.indexOf('/');
+      var own = sl > 0 ? rp.slice(0, sl) : d.au, rn = sl > 0 ? rp.slice(sl + 1) : '';
+      var path = own ? ctEsc(own) + (rn ? ' / ' + ctEsc(rn) : '') : CT_NIL;
+      var tag = d.st ? '<span class="ct-gst' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '';
+      var bd = (d.plug && a.vr ? ctBadge('version', a.vr, 'ct-sb-v') : '') +
+        (d.vD != null ? ctBadge(d.noun, d.vD, 'ct-sb-d') : '') +
+        (d.vS != null ? ctBadge('stars', d.vS, 'ct-sb-s') : '') +
+        (a.mv ? ctBadge('unraid', a.mv + '+', 'ct-sb-u') : '');
+      var rr = a.fk != null
+        ? '<span title="Open issues and pull requests">' + ctOct('issue') + '<b>' + fmt(a.oi) + '</b> Open</span>' +
+          '<span>' + ctOct('fork') + '<b>' + fmt(a.fk) + '</b> ' + (a.fk === 1 ? 'Fork' : 'Forks') + '</span>' +
+          '<span>' + ctOct('law') + (a.li ? ctEsc(a.li) : 'No license') + '</span>'
+        : '<span class="ct-gnil">' + (rp ? 'No repo details yet' : 'No GitHub repo listed') + '</span>';
+      var st = function (v, l) { return '<div><b>' + ctNil(v) + '</b><span>' + l + '</span></div>'; };
+      return '<div class="ct-h"><div class="ct-gh"><div class="ct-go">' + tag + '<span class="ct-t" title="' + (rp ? ctEsc(rp) : '') + '">' + path + '</span></div>' +
+        '<div class="ct-gn"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div></div>' + ctIco(46) + '</div>' +
+        '<div class="ct-b">' + CT_DE + '</div>' +
+        '<div class="ct-d"><div class="ct-sbs">' + bd + '</div><div class="ct-rr">' + rr + ctFlags(d) + '</div></div>' +
+        '<div class="ct-f">' + ctWho(d) + ctCatl(d) + '<div class="ct-gs">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
+        '<div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    // GitHub's own octicons on the GitHub card's buttons, keyed by the
+    // button classes tileClick dispatches on. The icon goes before the label
+    // span, so the Pin and Unpin toggle, which rewrites only the label, keeps it.
+    var CT_GBTN = [['asga-info', 'info'], ['asga-pin', 'pin'], ['asga-project', 'proj'], ['asga-support', 'sup'],
+      ['asga-maint', 'repo'], ['asga-install', 'dl'], ['asga-appupd', 'dl'], ['asga-edit', 'edit'], ['asga-btn-installed', 'check']];
+    function ctGBtns(tile) {
+      var bs = tile.querySelectorAll('.ct-btn');
+      for (var i = 0; i < bs.length; i++) {
+        for (var j = 0; j < CT_GBTN.length; j++) {
+          if (bs[i].classList.contains(CT_GBTN[j][0])) { bs[i].insertAdjacentHTML('afterbegin', ctOct(CT_GBTN[j][1])); break; }
+        }
+      }
+    }
+    // SpaceinvaderOne (S1): a fan tribute to the Unraid community's
+    // SpaceinvaderOne, drawn as his neon video headers. Every logo is redrawn as
+    // neon tubes from its own pixels (ctNeonMasks), in the neon color the
+    // reader picks, so no original logo color survives on this card.
+    var CT_CRAB = ['..X.....X..', '...X...X...', '..XXXXXXX..', '.XX.XXX.XX.', 'XXXXXXXXXXX', 'X.XXXXXXX.X', 'X.X.....X.X', '...XX.XX...'];
+    // the arcade crab's second frame, arms up: with Card Animations on the
+    // two frames swap (inject.css) so the invaders march the way they did
+    var CT_CRAB2 = ['..X.....X..', 'X..X...X..X', 'X.XXXXXXX.X', 'XXX.XXX.XXX', 'XXXXXXXXXXX', '.XXXXXXXXX.', '..X.....X..', '.X.......X.'];
+    function ctCrab(cls) {
+      var g = function (rows, fc) {
+        var r = '';
+        rows.forEach(function (row, y) { for (var x = 0; x < row.length; x++) if (row[x] === 'X') r += '<rect x="' + x + '" y="' + y + '" width="1" height="1"/>'; });
+        return '<g class="' + fc + '" fill="currentColor">' + r + '</g>';
+      };
+      return '<svg class="ct-crab ' + cls + '" viewBox="0 0 11 8" shape-rendering="crispEdges" aria-hidden="true">' + g(CT_CRAB, 'ct-f1') + g(CT_CRAB2, 'ct-f2') + '</svg>';
+    }
+    function ctBuildS1(d) {
+      var a = d.a, sub = a.vr ? 'v' + a.vr : (d.vU ? 'updated ' + d.vU : '');
+      var st = function (v, l) { return '<div><b>' + ctNil(v) + '</b><span>' + l + '</span></div>'; };
+      return '<div class="ct-h"><div class="ct-shd">' + ctCrab('ct-cl') + '<div class="ct-sau">' + ctEsc(String(d.au || '').toUpperCase()) + '</div>' +
+        '<div class="ct-stp">' + d.kindw.toUpperCase() + ' TOPICS</div>' + ctCrab('ct-cr') + '</div>' +
+        '<div class="ct-scn"><span class="ct-neo" data-ctslot="neon"></span><div class="ct-stx"><div class="ct-st1"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>' +
+        (sub ? '<div class="ct-st2">' + ctEsc(sub) + '</div>' : '') + '</div>' +
+        (d.st ? '<span class="ct-sfl' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '') + '</div></div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-f"><div class="ct-ss">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
+        '<div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    // SpaceinvaderOne V2 (S2): his 2019 video intro. Deep space over a
+    // cratered moon, the app's name in his yellow with a red edge, the logo
+    // redrawn in neon where his invader stood, and a small green invader
+    // keeping watch in the corner. The card below is the S1 card's (the tile
+    // also carries ct-S1), recolored for the night sky.
+    function ctBuildS2(d) {
+      var a = d.a, sub = a.vr ? 'v' + a.vr : (d.vU ? 'updated ' + d.vU : '');
+      var st = function (v, l) { return '<div><b>' + ctNil(v) + '</b><span>' + l + '</span></div>'; };
+      return '<div class="ct-h"><div class="ct-sky"><div class="ct-moon"></div><div class="ct-sk">' + d.kindw.toUpperCase() + '</div>' +
+        (d.st ? '<span class="ct-sfl' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '') +
+        '<div class="ct-mt"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>' +
+        '<span class="ct-neo" data-ctslot="neon"></span>' +
+        '<div class="ct-mbt"><span class="ct-mv">' + ctEsc(sub) + '</span>' + ctCrab('ct-cm') + '</div></div></div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-f"><div class="ct-ss">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
+        '<div class="ct-x">' + CT_BTNS + '</div>';
+    }
+    // The neon redraw, the way a sign maker bends glass to a logo. The logo
+    // is drawn at the size it is shown on screen (84 css px times the
+    // screen's pixel ratio, 2 or 3) and its flat background plate (read off
+    // the edge pixels) is dropped. It is then cut into a few flat colors,
+    // specks and small print are folded into what surrounds them, and pieces
+    // that only drift in shade (a gradient) are joined. A thin piece (a bar,
+    // a hairline, a letter) becomes one tube along itself; every other piece
+    // gets a tube centered on its edges, the outline a little wider than the
+    // inner lines. A logo too busy to read as a sign (a photo, a render) is
+    // simplified again until its lines fit a budget. Grey and white parts
+    // light in the main neon color, colored parts in the second. The answer
+    // is three alpha masks (main, second, white core) that CSS paints in the
+    // current colors, so a new neon color needs no redraw.
+    var ctNeonCache = {}, ctNeonQ = [], ctNeonLive = 0;
+    var CT_NEO_M = 84 * Math.min(3, Math.max(2, Math.ceil(window.devicePixelRatio || 1)));
+    function ctNeonSrc(u) {
+      if (/^data:|^\/(?!\/)/.test(u) || u.indexOf(location.origin + '/') === 0) return u;
+      return PREFIX + 'icontone.php?px=' + encodeURIComponent(u);
+    }
+    // exact squared Euclidean distance transform (Felzenszwalb and
+    // Huttenlocher): f holds 0 on seed pixels and a large number elsewhere
+    function ctEdt(f, W, H) {
+      var n = Math.max(W, H), v = new Int32Array(n), z = new Float64Array(n + 1), g = new Float64Array(n), r = new Float64Array(n);
+      var line = function (len) {
+        var k = 0, q, sq;
+        v[0] = 0; z[0] = -Infinity; z[1] = Infinity;
+        for (q = 1; q < len; q++) {
+          do { sq = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); } while (sq <= z[k] && --k >= 0);
+          k++; v[k] = q; z[k] = sq; z[k + 1] = Infinity;
+        }
+        for (k = 0, q = 0; q < len; q++) { while (z[k + 1] < q) k++; r[q] = (q - v[k]) * (q - v[k]) + g[v[k]]; }
+      };
+      var x, y;
+      for (x = 0; x < W; x++) { for (y = 0; y < H; y++) g[y] = f[y * W + x]; line(H); for (y = 0; y < H; y++) f[y * W + x] = r[y]; }
+      for (y = 0; y < H; y++) { for (x = 0; x < W; x++) g[x] = f[y * W + x]; line(W); for (x = 0; x < W; x++) f[y * W + x] = r[x]; }
+      return f;
+    }
+    function ctCanvas(M) { var c = document.createElement('canvas'); c.width = c.height = M; return c; }
+    // Pure apart from ctCanvas and ctEdt, so the same source runs in the
+    // tracing workers (ctNeonWorkers) with an OffscreenCanvas. Answers the
+    // three masks as ImageData plus the shape's left edge.
+    function ctNeonMasks(img) {
+      var M = CT_NEO_M, sc = M / 72, cv = ctCanvas(M);
+      var cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high';
+      cx.drawImage(img, 0, 0, M, M);
+      var d = cx.getImageData(0, 0, M, M).data, N = M * M, k, x, y;
+      var edge = [];
+      for (k = 0; k < M; k++) edge.push(k * 4, ((M - 1) * M + k) * 4, (k * M) * 4, (k * M + M - 1) * 4);
+      var op = edge.filter(function (o) { return d[o + 3] > 200; }), bg = null;
+      if (op.length > edge.length * .4) {
+        bg = [0, 0, 0];
+        op.forEach(function (o) { bg[0] += d[o]; bg[1] += d[o + 1]; bg[2] += d[o + 2]; });
+        bg = bg.map(function (v) { return v / op.length; });
+      }
+      // a logo drawn on its own colored tile (opaque all round the edge, and
+      // not white) keeps the tile as its outline, the way the logo shows it;
+      // a white background is still dropped
+      var tile = !!bg && op.length > edge.length * .9 && Math.min(bg[0], bg[1], bg[2]) < 200;
+      var mask = new Uint8Array(N), cnt = 0, plate = tile;
+      var cut = function () {
+        cnt = 0;
+        for (k = 0; k < N; k++) {
+          var o = k * 4;
+          mask[k] = d[o + 3] > 128 && (plate || !bg || Math.hypot(d[o] - bg[0], d[o + 1] - bg[1], d[o + 2] - bg[2]) > 70) ? 1 : 0;
+          cnt += mask[k];
+        }
+        // a dropped plate with rounded corners often has a rim (a lighter
+        // border line or a bevel) that is not the plate's color; a piece that
+        // lies wholly along the plate's own edge is that rim, not the logo
+        if (bg && !plate && op.length <= edge.length * .9) {
+          var ds = new Float64Array(N), seen = new Uint8Array(N), band = Math.pow(.05 * M, 2);
+          for (k = 0; k < N; k++) { var xk = k % M, yk = (k - xk) / M; ds[k] = d[k * 4 + 3] > 128 && xk > 0 && yk > 0 && xk < M - 1 && yk < M - 1 ? 1e9 : 0; }
+          ctEdt(ds, M, M);
+          for (var s1 = 0; s1 < N; s1++) {
+            if (!mask[s1] || seen[s1]) continue;
+            var pc = [s1], st1 = [s1], nin = 0; seen[s1] = 1;
+            while (st1.length) {
+              var q1 = st1.pop(), qx1 = q1 % M, qy1 = (q1 - qx1) / M;
+              if (ds[q1] < band) nin++;
+              for (var dy1 = -1; dy1 <= 1; dy1++) for (var dx1 = -1; dx1 <= 1; dx1++) {
+                var nx1 = qx1 + dx1, ny1 = qy1 + dy1, n1 = ny1 * M + nx1;
+                if (nx1 < 0 || ny1 < 0 || nx1 >= M || ny1 >= M || !mask[n1] || seen[n1]) continue;
+                seen[n1] = 1; pc.push(n1); st1.push(n1);
+              }
+            }
+            if (nin >= pc.length * .85) { pc.forEach(function (q2) { mask[q2] = 0; }); cnt -= pc.length; }
+          }
+        }
+      };
+      cut();
+      // a logo that is all plate (one flat color) keeps its own silhouette
+      if (bg && cnt < N * .04) { plate = true; cut(); }
+      // Every logo comes with its own empty margin, so the shape found (its
+      // visible left, right, top and bottom pixels) is scaled, aspect ratio
+      // kept, and centered. Scaling by the longest side alone made a square
+      // logo look far bigger than a wide or a thin one, so the scale sets the
+      // geometric mean of the shape's width and height to 76% of the box, the
+      // way icon sets balance optical size, and is capped so no side passes
+      // 92%: every logo, letter tile and small-in-its-file logo reads as one
+      // size.
+      var x0 = M, y0 = M, x1 = -1, y1 = -1;
+      for (y = 0; y < M; y++) for (x = 0; x < M; x++) if (mask[y * M + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+      if (x1 >= x0) {
+        var bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        var f2 = Math.min(M * .76 / Math.sqrt(bw * bh), M * .92 / Math.max(bw, bh));
+        if (Math.abs(f2 - 1) > .02) {
+          var cxm = (x0 + x1 + 1) / 2, cym = (y0 + y1 + 1) / 2;
+          cx.clearRect(0, 0, M, M);
+          cx.setTransform(f2, 0, 0, f2, M / 2 - cxm * f2, M / 2 - cym * f2);
+          cx.drawImage(img, 0, 0, M, M);
+          cx.setTransform(1, 0, 0, 1, 0, 0);
+          d = cx.getImageData(0, 0, M, M).data;
+          cut();
+        }
+      }
+
+      // ---- Regions. The logo is smoothed a little, then cut into at most six
+      // flat colors (k-means), so shading, noise and photo texture fall away
+      // and only the shapes a sign maker would bend in glass are left.
+      var R = new Float32Array(N * 3), gb = Math.max(1, Math.round(.5 * sc));
+      (function () {
+        var s = new Float32Array(N * 4), t = new Float32Array(N * 4), i, c;
+        for (k = 0; k < N; k++) if (mask[k]) { s[k * 4] = d[k * 4]; s[k * 4 + 1] = d[k * 4 + 1]; s[k * 4 + 2] = d[k * 4 + 2]; s[k * 4 + 3] = 1; }
+        for (var pass = 0; pass < 2; pass++) {
+          var src = pass ? t : s, dst = pass ? s : t;
+          for (y = 0; y < M; y++) for (x = 0; x < M; x++) {
+            var acc = [0, 0, 0, 0];
+            for (i = -gb; i <= gb; i++) {
+              var xx = pass ? x : x + i, yy = pass ? y + i : y;
+              if (xx < 0 || yy < 0 || xx >= M || yy >= M) continue;
+              var o = (yy * M + xx) * 4; for (c = 0; c < 4; c++) acc[c] += src[o + c];
+            }
+            var o2 = (y * M + x) * 4; for (c = 0; c < 4; c++) dst[o2 + c] = acc[c];
+          }
+        }
+        for (k = 0; k < N; k++) if (mask[k]) { var w = s[k * 4 + 3] || 1; R[k * 3] = s[k * 4] / w; R[k * 3 + 1] = s[k * 4 + 1] / w; R[k * 3 + 2] = s[k * 4 + 2] / w; }
+      })();
+      var idx = []; for (k = 0; k < N; k += 2) if (mask[k]) idx.push(k);
+      var C = [], dc = function (k2, c2) { return Math.hypot(R[k2 * 3] - c2[0], R[k2 * 3 + 1] - c2[1], R[k2 * 3 + 2] - c2[2]); };
+      if (idx.length) {
+        C.push([R[idx[0] * 3], R[idx[0] * 3 + 1], R[idx[0] * 3 + 2]]);
+        while (C.length < 6) {
+          var far = -1, fd = 0;
+          idx.forEach(function (k2) { var m2 = Infinity; C.forEach(function (c2) { m2 = Math.min(m2, dc(k2, c2)); }); if (m2 > fd) { fd = m2; far = k2; } });
+          if (fd < 40) break;
+          C.push([R[far * 3], R[far * 3 + 1], R[far * 3 + 2]]);
+        }
+        for (var it = 0; it < 8; it++) {
+          var S = C.map(function () { return [0, 0, 0, 0]; });
+          idx.forEach(function (k2) { var b = 0, bd = Infinity; C.forEach(function (c2, j) { var v = dc(k2, c2); if (v < bd) { bd = v; b = j; } }); S[b][0] += R[k2 * 3]; S[b][1] += R[k2 * 3 + 1]; S[b][2] += R[k2 * 3 + 2]; S[b][3]++; });
+          C = S.filter(function (s2) { return s2[3]; }).map(function (s2) { return [s2[0] / s2[3], s2[1] / s2[3], s2[2] / s2[3]]; });
+        }
+        // colors closer than a shade apart are one color
+        for (var a1 = 0; a1 < C.length; a1++) for (var b1 = C.length - 1; b1 > a1; b1--) if (Math.hypot(C[a1][0] - C[b1][0], C[a1][1] - C[b1][1], C[a1][2] - C[b1][2]) < 52) C.splice(b1, 1);
+      }
+      var lab = new Int16Array(N).fill(-1);
+      for (k = 0; k < N; k++) if (mask[k]) { var bj = 0, bdd = Infinity; for (var j = 0; j < C.length; j++) { var vv = dc(k, C[j]); if (vv < bdd) { bdd = vv; bj = j; } } lab[k] = bj; }
+      // A color that lies between two others and only ever shows as a thin
+      // band along an edge is anti-aliasing, not part of the design: left
+      // alone it glues the letters of a word into one blob and draws a
+      // second line beside every edge. Each of its pixels goes back to the
+      // nearer of the two colors it blends (the dropped plate counts as one).
+      (function () {
+        var nC = C.length, ends = C.slice(), tot = new Float64Array(nC), bnd = new Float64Array(nC), x5, y5, dx5, dy5;
+        if (bg && !plate) ends.push(bg);
+        if (ends.length < 2) return;
+        for (y5 = 0; y5 < M; y5++) for (x5 = 0; x5 < M; x5++) {
+          var k5 = y5 * M + x5, L5 = lab[k5]; if (L5 < 0) continue;
+          tot[L5]++;
+          search: for (dy5 = -2; dy5 <= 2; dy5++) for (dx5 = -2; dx5 <= 2; dx5++) {
+            var xa = x5 + dx5, ya = y5 + dy5;
+            if (xa >= 0 && ya >= 0 && xa < M && ya < M && lab[ya * M + xa] !== L5) { bnd[L5]++; break search; }
+          }
+        }
+        var seg = function (p, a, b) {
+          var v = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], w = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+          var vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2] || 1, t = (w[0] * v[0] + w[1] * v[1] + w[2] * v[2]) / vv;
+          return [t, Math.hypot(w[0] - t * v[0], w[1] - t * v[1], w[2] - t * v[2])];
+        };
+        // and it really sits between them: most of its pixels have both
+        // colors within two pixels (a thin line of its own color does not)
+        var near = function (j, a, b) {
+          var hit = 0, la = a >= nC ? -1 : a, lb = b >= nC ? -1 : b;
+          for (var k7 = 0; k7 < N; k7++) {
+            if (lab[k7] !== j) continue;
+            var x7 = k7 % M, y7 = (k7 - x7) / M, fa = false, fb = false;
+            for (var dy7 = -2; dy7 <= 2 && !(fa && fb); dy7++) for (var dx7 = -2; dx7 <= 2; dx7++) {
+              var xb = x7 + dx7, yb = y7 + dy7, L7 = xb >= 0 && yb >= 0 && xb < M && yb < M ? lab[yb * M + xb] : -1;
+              if (L7 === la) fa = true; if (L7 === lb) fb = true;
+            }
+            if (fa && fb) hit++;
+          }
+          return hit >= tot[j] * .6;
+        };
+        var remap = [], any = false;
+        for (var j5 = 0; j5 < nC; j5++) {
+          remap.push(null);
+          if (!tot[j5] || bnd[j5] < tot[j5] * .85) continue;
+          var cand = [];
+          for (var a5 = 0; a5 < ends.length; a5++) for (var b5 = a5 + 1; b5 < ends.length; b5++) {
+            if (a5 === j5 || b5 === j5) continue;
+            var sg = seg(C[j5], ends[a5], ends[b5]);
+            if (sg[0] > .12 && sg[0] < .88 && sg[1] < 22) cand.push([sg[1], a5, b5]);
+          }
+          cand.sort(function (p, q) { return p[0] - q[0]; });
+          for (var c5 = 0; c5 < cand.length; c5++) if (near(j5, cand[c5][1], cand[c5][2])) { remap[j5] = [cand[c5][1], cand[c5][2]]; any = true; break; }
+        }
+        if (!any) return;
+        for (var k6 = 0; k6 < N; k6++) {
+          var r6 = lab[k6] >= 0 && remap[lab[k6]]; if (!r6) continue;
+          var t6 = seg([R[k6 * 3], R[k6 * 3 + 1], R[k6 * 3 + 2]], ends[r6[0]], ends[r6[1]])[0], to = t6 < .5 ? r6[0] : r6[1];
+          lab[k6] = to >= nC ? -1 : to;
+        }
+      })();
+      // connected pieces of one color (4-connected); outside is its own label
+      var comp = new Int32Array(N), stack = new Int32Array(N), areas, ncomp;
+      var label = function () {
+        comp.fill(-1); areas = []; ncomp = 0;
+        for (var s0 = 0; s0 < N; s0++) {
+          if (comp[s0] >= 0) continue;
+          var L0 = lab[s0], sp = 0, n0 = 0; stack[sp++] = s0; comp[s0] = ncomp;
+          while (sp) {
+            var q0 = stack[--sp], qx = q0 % M, qy = (q0 - qx) / M; n0++;
+            if (qx > 0 && comp[q0 - 1] < 0 && lab[q0 - 1] === L0) { comp[q0 - 1] = ncomp; stack[sp++] = q0 - 1; }
+            if (qx < M - 1 && comp[q0 + 1] < 0 && lab[q0 + 1] === L0) { comp[q0 + 1] = ncomp; stack[sp++] = q0 + 1; }
+            if (qy > 0 && comp[q0 - M] < 0 && lab[q0 - M] === L0) { comp[q0 - M] = ncomp; stack[sp++] = q0 - M; }
+            if (qy < M - 1 && comp[q0 + M] < 0 && lab[q0 + M] === L0) { comp[q0 + M] = ncomp; stack[sp++] = q0 + M; }
+          }
+          areas.push(n0); ncomp++;
+        }
+        extents();
+      };
+      // specks (a piece smaller than minA) take the color around them, the
+      // largest neighbor first, so tiny text and texture vanish; a busy logo
+      // is simplified harder until its lines fit the edge budget
+      var ext;
+      var extents = function () {
+        ext = new Int16Array(ncomp * 4); for (var e = 0; e < ncomp; e++) { ext[e * 4] = M; ext[e * 4 + 1] = M; ext[e * 4 + 2] = -1; ext[e * 4 + 3] = -1; }
+        for (var k7 = 0; k7 < N; k7++) { var c7 = comp[k7] * 4, x7 = k7 % M, y7 = (k7 - x7) / M; if (x7 < ext[c7]) ext[c7] = x7; if (y7 < ext[c7 + 1]) ext[c7 + 1] = y7; if (x7 > ext[c7 + 2]) ext[c7 + 2] = x7; if (y7 > ext[c7 + 3]) ext[c7 + 3] = y7; }
+      };
+      // small print: a piece under 3.5% of the box tall and wide is a letter
+      // of a line of fine text; a logo with many of them (a paragraph, not a
+      // short word) loses them all, so a sign never shows gray mush
+      var isSmall = function (c8) { return Math.max(ext[c8 * 4 + 2] - ext[c8 * 4], ext[c8 * 4 + 3] - ext[c8 * 4 + 1]) < M * .04; };
+      var fine = false;
+      var tiny = function (c8, minA) { return areas[c8] < minA || (fine && isSmall(c8)); };
+      // neighboring pieces whose colors only drift (a gradient cut in two
+      // by the color count) are one piece: across their shared edge the
+      // color two pixels either side changes by less than a step
+      var mergeGrad = function () {
+        label();
+        var sum2 = {}, par = new Int32Array(ncomp), j9;
+        for (j9 = 0; j9 < ncomp; j9++) par[j9] = j9;
+        var find = function (a9) { while (par[a9] !== a9) a9 = par[a9] = par[par[a9]]; return a9; };
+        for (y = 0; y < M; y++) for (x = 0; x < M; x++) {
+          k = y * M + x; if (lab[k] < 0) continue;
+          for (var dir = 0; dir < 2; dir++) {
+            var st = dir ? M : 1; if (dir ? y >= M - 1 : x >= M - 1) continue;
+            var n9 = k + st; if (lab[n9] < 0 || comp[n9] === comp[k]) continue;
+            var a0 = dir ? (y > 1 ? k - st : k) : (x > 1 ? k - st : k), b0 = dir ? (y < M - 3 ? n9 + st : n9) : (x < M - 3 ? n9 + st : n9);
+            if (lab[a0] < 0) a0 = k; if (lab[b0] < 0) b0 = n9;
+            var df = Math.hypot(R[a0 * 3] - R[b0 * 3], R[a0 * 3 + 1] - R[b0 * 3 + 1], R[a0 * 3 + 2] - R[b0 * 3 + 2]);
+            var ky = comp[k] < comp[n9] ? comp[k] + ':' + comp[n9] : comp[n9] + ':' + comp[k];
+            var e9 = sum2[ky] || (sum2[ky] = [0, 0]); e9[0] += df; e9[1]++;
+          }
+        }
+        var any = false;
+        Object.keys(sum2).forEach(function (ky) { var e9 = sum2[ky]; if (e9[0] / e9[1] < 48) { var p9 = ky.split(':'), ra = find(+p9[0]), rb = find(+p9[1]); if (ra !== rb) { par[ra] = rb; any = true; } } });
+        if (!any) return;
+        var big = {}, labOf = {};
+        for (j9 = 0; j9 < ncomp; j9++) { var r9 = find(j9); if (!big[r9] || areas[j9] > big[r9]) { big[r9] = areas[j9]; labOf[r9] = -2 - j9; } }
+        var first = {};
+        for (k = 0; k < N; k++) if (lab[k] >= 0 && comp[k] === -2 - labOf[find(comp[k])]) first[find(comp[k])] = lab[k];
+        for (k = 0; k < N; k++) if (lab[k] >= 0) lab[k] = first[find(comp[k])];
+        label();
+      };
+      var despeck = function (minA) {
+        label(); var nsm = 0; for (var c9 = 0; c9 < ncomp; c9++) if (areas[c9] >= minA && isSmall(c9)) nsm++; fine = nsm > 24;
+        for (var rep = 0; rep < 4; rep++) {
+          label();
+          var small = false, votes = {};
+          for (var k3 = 0; k3 < N; k3++) {
+            var cc = comp[k3]; if (!tiny(cc, minA) || lab[k3] < 0) continue;
+            small = true;
+            var x3 = k3 % M, nb = [x3 > 0 ? k3 - 1 : -1, x3 < M - 1 ? k3 + 1 : -1, k3 >= M ? k3 - M : -1, k3 < N - M ? k3 + M : -1];
+            for (var u = 0; u < 4; u++) { var nn = nb[u]; if (nn < 0 || comp[nn] === cc) continue; var key2 = cc + ':' + lab[nn]; votes[key2] = (votes[key2] || 0) + areas[comp[nn]] + 1; }
+          }
+          if (!small) break;
+          var best = {};
+          Object.keys(votes).forEach(function (kk) { var p3 = kk.split(':'), c3 = +p3[0]; if (!best[c3] || votes[kk] > best[c3][1]) best[c3] = [+p3[1], votes[kk]]; });
+          for (k3 = 0; k3 < N; k3++) { var b3 = best[comp[k3]]; if (b3 && tiny(comp[k3], minA) && lab[k3] >= 0) lab[k3] = b3[0]; }
+        }
+        label();
+      };
+      // thickness of each piece: twice its deepest inner distance
+      var inner = new Float64Array(N), thick, stroke;
+      var measure = function () {
+        for (k = 0; k < N; k++) inner[k] = 0;
+        for (y = 0; y < M; y++) for (x = 0; x < M; x++) {
+          k = y * M + x; if (lab[k] < 0) continue;
+          var edge2 = x === 0 || y === 0 || x === M - 1 || y === M - 1 || lab[k - 1] !== lab[k] || lab[k + 1] !== lab[k] || lab[k - M] !== lab[k] || lab[k + M] !== lab[k];
+          inner[k] = edge2 ? 0 : 1e9;
+        }
+        for (k = 0; k < N; k++) if (lab[k] < 0) inner[k] = 0;
+        ctEdt(inner, M, M);
+        thick = new Float32Array(ncomp);
+        for (k = 0; k < N; k++) if (lab[k] >= 0) { var tk = Math.sqrt(inner[k]); if (tk > thick[comp[k]]) thick[comp[k]] = tk; }
+      };
+      var lumC = C.map(function (c2) { return c2[0] * .3 + c2[1] * .59 + c2[2] * .11; });
+      var satC = C.map(function (c2) { var mx2 = Math.max(c2[0], c2[1], c2[2]), mn2 = Math.min(c2[0], c2[1], c2[2]); return mx2 && (mx2 - mn2) / mx2 >= .3 ? 1 : 0; });
+      // a stroke: a piece no thicker than a tube (a bar, a hairline, a
+      // letter). Its own pixels carry one thin tube instead of being outlined
+      // on both sides, so close bars stay apart.
+      var TS = 1.7 * sc, minA = Math.round(N * .0006), seeds, nseed;
+      var isLetter = function (c8) { return Math.max(ext[c8 * 4 + 2] - ext[c8 * 4], ext[c8 * 4 + 3] - ext[c8 * 4 + 1]) < M * .075; };
+      var findSeeds = function () {
+        stroke = new Uint8Array(ncomp); var firstPx = new Int32Array(ncomp).fill(-1); for (var k5 = 0; k5 < N; k5++) if (firstPx[comp[k5]] < 0) firstPx[comp[k5]] = k5;
+        for (var c4 = 0; c4 < ncomp; c4++) stroke[c4] = thick[c4] <= TS && lab[firstPx[c4]] >= 0 ? 1 : 0;
+        seeds = new Int8Array(N).fill(-1); nseed = 0;
+        for (y = 0; y < M; y++) for (x = 0; x < M; x++) {
+          k = y * M + x;
+          var a4 = lab[k], s4 = a4 >= 0 && stroke[comp[k]];
+          // a stroke's own pixels carry the tube, so a hairline and a bar
+          // light at much the same width
+          // a small stroke (a letter of short print) gets a finer tube and
+          // no white core, so a word stays a word instead of a glowing smear
+          if (s4) { seeds[k] = (isLetter(comp[k]) ? 6 : 4) + satC[a4]; continue; }
+          var nb4 = [x > 0 ? k - 1 : -1, x < M - 1 ? k + 1 : -1, y > 0 ? k - M : -1, y < M - 1 ? k + M : -1];
+          for (var u4 = 0; u4 < 4; u4++) {
+            var n4 = nb4[u4], b4 = n4 < 0 ? -1 : lab[n4];
+            if (b4 === a4) continue;
+            if (s4 || (n4 >= 0 && b4 >= 0 && stroke[comp[n4]])) continue;
+            if (a4 < 0) continue; // the boundary is drawn from the inside pixel, centered by the half pixel below
+            // the brighter side names the color: outside counts as dark
+            var lc = b4 < 0 || lumC[a4] >= lumC[b4] ? a4 : b4;
+            seeds[k] = (b4 < 0 ? 2 : 0) + satC[lc]; nseed++;
+            break;
+          }
+        }
+      };
+      mergeGrad(); despeck(minA); measure(); findSeeds();
+      // edge budget: a logo whose lines run past nine box widths is too busy
+      // to read as a sign, so it is simplified again with a coarser speck size
+      // (a pass that does not shorten the lines by a tenth only erased detail,
+      // so it is undone and simplifying stops)
+      for (var tries = 0; tries < 3 && (nseed > 12 * M || areas.filter(function (a) { return a >= N * .004; }).length > 24); tries++) {
+        var keepLab = lab.slice(), keepN = nseed, keepBig = areas.filter(function (a) { return a >= N * .004; }).length;
+        minA *= 2.6; despeck(minA); measure(); findSeeds();
+        if (nseed > keepN * .9 && keepBig <= 24) { lab = keepLab; label(); measure(); findSeeds(); break; }
+      }
+      // four distance fields: outline and inner lines, each in two colors
+      var F = [0, 1, 2, 3, 4, 5, 6, 7].map(function (t5) { var g5 = new Float64Array(N); for (k = 0; k < N; k++) g5[k] = seeds[k] === t5 ? 0 : 1e9; return ctEdt(g5, M, M); });
+      var r1 = .5 * sc, rO = 1.1 * sc, rI = .8 * sc, rS = .45 * sc, rF = .3 * sc;
+      var ramp = function (v) { return v <= 0 ? 0 : v >= 1 ? 1 : v; };
+      var A = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+      for (y = 0; y < M; y++) for (x = 0; x < M; x++) {
+        k = y * M + x;
+        var lit = [0, 0], cor = 0;
+        for (var t6 = 0; t6 < 8; t6++) {
+          var dd = Math.sqrt(F[t6][k]) - (lab[k] < 0 && t6 >= 2 && t6 < 4 ? .5 : 0);
+          var rr = t6 >= 6 ? rF : t6 >= 4 ? rS : t6 >= 2 ? rO : rI, tb = ramp(rr + .5 - dd);
+          if (tb > lit[t6 & 1]) lit[t6 & 1] = tb;
+          if (t6 < 6) cor = Math.max(cor, ramp((t6 >= 4 ? .3 * sc : r1) + .5 - dd));
+        }
+        var fill = lab[k] >= 0 && !(lit[0] || lit[1]) ? 16 / 255 : 0;
+        if (fill) lit[lab[k] >= 0 ? satC[lab[k]] : 0] = fill;
+        A[0][k] = lit[0]; A[1][k] = lit[1]; A[2][k] = cor * (140 / 255);
+      }
+      var lum = 0;
+      for (k = 0; k < N; k++) lum += A[0][k] + A[1][k];
+      lum /= N;
+      var gain = lum > .15 ? Math.max(.75, .15 / lum) : 1;
+      if (gain < 1) for (k = 0; k < N; k++) {
+        var c0 = A[2][k] * 255 / 140;
+        A[0][k] = A[0][k] && c0 + (A[0][k] - c0) * gain;
+        A[1][k] = A[1][k] && c0 + (A[1][k] - c0) * gain;
+      }
+      // where the shape's left edge sits in the box, so a design can line the
+      // lit edge up with its text (SpaceinvaderOne does, see --ct-ix)
+      var ix = 0;
+      for (x = 0; x < M && !ix; x++) for (y = 0; y < M; y++) if (mask[y * M + x]) { ix = x / M; break; }
+      // one pass of a 3x3 [1 2 1] blur takes the last stair step off the
+      // shape's own outline
+      // (separable: a row pass then a column pass, 6 taps a pixel, not 9;
+      // an edge pixel weighs only the neighbors it has, as before)
+      var tmp = new Float32Array(N);
+      var out = A.map(function (a) {
+        var im = cx.createImageData(M, M), od = im.data, l, r, u, d;
+        for (y = 0; y < M; y++) for (x = 0; x < M; x++) {
+          var i0 = y * M + x;
+          l = x > 0 ? a[i0 - 1] : 0; r = x < M - 1 ? a[i0 + 1] : 0;
+          tmp[i0] = (l + 2 * a[i0] + r) / (2 + (x > 0) + (x < M - 1));
+        }
+        for (y = 0; y < M; y++) for (x = 0; x < M; x++) {
+          var i1 = y * M + x;
+          u = y > 0 ? tmp[i1 - M] : 0; d = y < M - 1 ? tmp[i1 + M] : 0;
+          od[i1 * 4 + 3] = Math.round(255 * (u + 2 * tmp[i1] + d) / (2 + (y > 0) + (y < M - 1)));
+        }
+        return im;
+      });
+      // the glow around the tube, drawn once here rather than by a CSS blur
+      // on every paint: the lit shape blurred 3px and 7px (a CSS shadow's
+      // 6px and 14px), on a canvas a quarter wider on each side so it spills
+      // past the logo's box. Three box passes stand in for each gaussian.
+      var P = Math.round(M * .25), G = M + 2 * P, GN = G * G, px = M / 84;
+      var g0 = new Float32Array(GN);
+      for (y = 0; y < M; y++) for (x = 0; x < M; x++) { k = y * M + x; g0[(y + P) * G + x + P] = Math.max(A[0][k], A[1][k]); }
+      var box = function (a, b, r, hz) {
+        var w = 2 * r + 1, o, i, s, ad, rm;
+        for (o = 0; o < G; o++) {
+          s = 0;
+          for (i = 0; i <= r; i++) s += a[hz ? o * G + i : i * G + o];
+          for (i = 0; i < G; i++) {
+            b[hz ? o * G + i : i * G + o] = s / w;
+            ad = i + r + 1; rm = i - r;
+            if (ad < G) s += a[hz ? o * G + ad : ad * G + o];
+            if (rm >= 0) s -= a[hz ? o * G + rm : rm * G + o];
+          }
+        }
+      };
+      var gauss = function (sig) {
+        var a = g0.slice(), b = new Float32Array(GN), r = Math.max(1, Math.round(sig));
+        for (var pass = 0; pass < 3; pass++) { box(a, b, r, 1); box(b, a, r, 0); }
+        return a;
+      };
+      var gs = gauss(3 * px), gl = gauss(7 * px), gi = cx.createImageData(G, G);
+      for (k = 0; k < GN; k++) gi.data[k * 4 + 3] = Math.round(255 * Math.min(1, gs[k] * .5 + gl[k] * .3));
+      out.push(ix, gi);
+      return out;
+    }
+    // masks drawn on this page (the letter tiles, and any logo a worker
+    // could not read, like an SVG) are encoded here as data URLs
+    function ctNeonEnc(out) {
+      if (!out) return null;
+      var M = CT_NEO_M, cv = ctCanvas(M), cx = cv.getContext('2d');
+      var enc = function (im) { cv.width = im.width; cv.height = im.height; cx.putImageData(im, 0, 0); return cv.toDataURL(); };
+      var urls = out.slice(0, 3).map(enc);
+      urls.push(out[3], out[4] ? enc(out[4]) : null);
+      return urls;
+    }
+    // An app with no logo gets its first letter, drawn as a logo would be (a
+    // gray rounded plate with the letter in white) and run through the same
+    // redraw, so it lights exactly like every other card's logo.
+    function ctNeonLetter(ch) {
+      var key = 'letter:' + ch;
+      if (Object.prototype.hasOwnProperty.call(ctNeonCache, key)) return ctNeonCache[key];
+      var M = CT_NEO_M, cv = document.createElement('canvas'), cx = cv.getContext('2d');
+      cv.width = cv.height = M;
+      var i = M * .05, w = M - 2 * i, rr = M * .2;
+      cx.fillStyle = '#6b6b6b';
+      cx.beginPath();
+      cx.moveTo(i + rr, i); cx.arcTo(i + w, i, i + w, i + w, rr); cx.arcTo(i + w, i + w, i, i + w, rr); cx.arcTo(i, i + w, i, i, rr); cx.arcTo(i, i, i + w, i, rr);
+      cx.closePath(); cx.fill();
+      cx.fillStyle = '#fff';
+      // the letter fills the plate: measured from its own baseline (its
+      // ink's top and bottom), then set so the ink's middle is the plate's
+      cx.font = '700 ' + Math.round(M * .7) + 'px clear-sans, "Helvetica Neue", Arial, sans-serif';
+      cx.textAlign = 'center'; cx.textBaseline = 'alphabetic';
+      var m = cx.measureText(ch), asc = m.actualBoundingBoxAscent, desc = m.actualBoundingBoxDescent || 0;
+      cx.fillText(ch, M / 2, asc ? M / 2 + (asc - desc) / 2 : M * .75);
+      var v = null;
+      try { v = ctNeonEnc(ctNeonMasks(cv)); } catch (e) {}
+      ctNeonCache[key] = v;
+      ctNeonKeep(key, v);
+      return v;
+    }
+    // The traced masks outlive the page: each one is kept in IndexedDB under
+    // its icon address, so a reload paints every logo from the stored masks
+    // without fetching or tracing it again. They are alpha masks only, so a
+    // new neon color reuses them too. Only the logos a page shows are read
+    // back, in one transaction, never the whole store. The store is tagged
+    // with CT_NEO_V and the trace size (the screen's pixel ratio); a
+    // different tag empties it once. Bump CT_NEO_V whenever the tracer
+    // changes.
+    var CT_NEO_V = 'n11', CT_NEO_TAG = CT_NEO_V + '|' + CT_NEO_M, ctNeonDb = null;
+    var ctNeonReady = new Promise(function (res) {
+      try {
+        var rq = indexedDB.open('asga-neon', 1);
+        rq.onupgradeneeded = function () { rq.result.createObjectStore('m'); };
+        rq.onerror = function () { res(); };
+        rq.onsuccess = function () {
+          var db = rq.result;
+          try {
+            var tx = db.transaction('m', 'readwrite'), os = tx.objectStore('m'), g = os.get('__tag');
+            g.onsuccess = function () { if (g.result !== CT_NEO_TAG) { os.clear(); os.put(CT_NEO_TAG, '__tag'); } };
+            // every stored trace is read into memory up front, in one go,
+            // before the grid is drawn: IndexedDB hands back Blob handles,
+            // not the bytes, so this stays cheap however many are kept, and
+            // a reload then paints each logo with its card instead of a
+            // moment after it
+            var ks = os.getAllKeys(), vs = os.getAll();
+            tx.oncomplete = function () {
+              ctNeonDb = db;
+              try {
+                if (g.result === CT_NEO_TAG && ks.result && vs.result) {
+                  for (var i = 0; i < ks.result.length; i++) {
+                    if (ks.result[i] !== '__tag' && vs.result[i] && typeof vs.result[i] === 'object') ctNeonCache[ks.result[i]] = vs.result[i];
+                  }
+                }
+              } catch (e) {}
+              res();
+            };
+            tx.onerror = tx.onabort = function () { res(); };
+          } catch (e) { res(); }
+        };
+      } catch (e) { res(); }
+    });
+    function ctNeonKeep(u, v) {
+      if (!ctNeonDb || !v) return;
+      try { ctNeonDb.transaction('m', 'readwrite').objectStore('m').put(v, u); } catch (e) {}
+    }
+    // Tracing runs in workers, off the page's thread, so the page scrolls
+    // and clicks while logos light. Each worker fetches its logo, traces it
+    // and hands back the masks as PNG blobs. A logo a worker cannot read (an
+    // SVG, or a browser without OffscreenCanvas) is traced on the page.
+    var ctNeonPool = null, ctNeonJobs = {}, ctNeonSeq = 0;
+    function ctNeonWorkers() {
+      if (ctNeonPool !== null) return ctNeonPool;
+      ctNeonPool = [];
+      try {
+        if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap === 'undefined') return ctNeonPool;
+        var src = 'var CT_NEO_M=' + CT_NEO_M + ';function ctCanvas(M){return new OffscreenCanvas(M,M);}' + ctEdt.toString() + ctNeonMasks.toString() +
+          'onmessage=function(e){var id=e.data.id;fetch(e.data.url,{credentials:"same-origin"}).then(function(r){if(!r.ok)throw 0;return r.blob();})' +
+          '.then(function(b){return createImageBitmap(b);}).then(function(bm){var out=ctNeonMasks(bm),M=CT_NEO_M,cv=new OffscreenCanvas(M,M),cx=cv.getContext("2d");' +
+          'var enc=function(i){var im=out[i];cv.width=im.width;cv.height=im.height;cx.putImageData(im,0,0);return cv.convertToBlob();};' +
+          'return enc(0).then(function(a){return enc(1).then(function(b){return enc(2).then(function(c){return enc(4).then(function(g){postMessage({id:id,v:[a,b,c,out[3],g]});});});});});})' +
+          '.catch(function(){postMessage({id:id,fail:1});});};';
+        var url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+        var n = Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 1));
+        for (var w = 0; w < n; w++) {
+          var wk = new Worker(url);
+          // a worker spends most of a job waiting on the download, so each
+          // takes up to four at once; the tracing itself still runs one at a time
+          wk.live = 0;
+          wk.onmessage = function (e) { var f = ctNeonJobs[e.data.id]; delete ctNeonJobs[e.data.id]; this.live = Math.max(0, this.live - 1); if (f) f(e.data); };
+          ctNeonPool.push(wk);
+        }
+      } catch (e) { ctNeonPool = []; }
+      return ctNeonPool;
+    }
+    // a logo nearest the screen is traced first: an observer marks the slots
+    // in or near view, and the queue serves those before the rest
+    var ctNeonIO = null;
+    function ctNeonWatch(el) {
+      if (!ctNeonIO && typeof IntersectionObserver !== 'undefined') {
+        ctNeonIO = new IntersectionObserver(function (es) {
+          es.forEach(function (e) { e.target._ctVis = e.isIntersecting; });
+          ctNeonPump();
+        }, { rootMargin: '400px 0px' });
+      }
+      if (ctNeonIO) ctNeonIO.observe(el);
+    }
+    function ctNeonNext() {
+      for (var i = 0; i < ctNeonQ.length; i++) {
+        if (ctNeonQ[i].els.some(function (e) { return e._ctVis && e.isConnected; })) return ctNeonQ.splice(i, 1)[0];
+      }
+      return ctNeonQ.shift();
+    }
+    function ctNeonDone(job, v) {
+      ctNeonCache[job.u] = v;
+      ctNeonKeep(job.u, v);
+      job.els.forEach(function (e) { if (ctNeonIO) ctNeonIO.unobserve(e); });
+      job.cbs.forEach(function (cb) { cb(v); });
+    }
+    function ctNeonOnPage(job) {
+      ctNeonLive++;
+      var img = new Image();
+      var fin = function (v) { ctNeonLive--; ctNeonDone(job, v); ctNeonPump(); };
+      img.onload = function () { var v = null; try { v = ctNeonEnc(ctNeonMasks(img)); } catch (e) {} fin(v); };
+      img.onerror = function () { fin(null); };
+      img.src = ctNeonSrc(job.u);
+    }
+    function ctNeonPump() {
+      var pool = ctNeonWorkers();
+      if (!pool.length) {
+        while (ctNeonLive < 2 && ctNeonQ.length) ctNeonOnPage(ctNeonNext());
+        return;
+      }
+      pool.forEach(function (wk) {
+        while (wk.live < 4 && ctNeonQ.length) ctNeonSend(wk, ctNeonNext());
+      });
+    }
+    function ctNeonSend(wk, job) {
+        var id = ++ctNeonSeq;
+        wk.live++;
+        ctNeonJobs[id] = function (r) {
+          if (r.fail) ctNeonOnPage(job); else ctNeonDone(job, r.v);
+          ctNeonPump();
+        };
+        wk.postMessage({ id: id, url: new URL(ctNeonSrc(job.u), location.href).href });
+    }
+    // Logos a page asks for are gathered for a moment and read back from
+    // the store together; the ones not stored are queued for tracing.
+    var ctNeonAsk = [], ctNeonAskT = 0;
+    function ctNeonLookup() {
+      ctNeonAskT = 0;
+      var ask = ctNeonAsk; ctNeonAsk = [];
+      var miss = function (jobs) {
+        jobs.forEach(function (q) {
+          if (Object.prototype.hasOwnProperty.call(ctNeonCache, q.u)) { q.cbs.forEach(function (f) { f(ctNeonCache[q.u]); }); return; }
+          ctNeonQ.push(q);
+        });
+        ctNeonPump();
+      };
+      if (!ctNeonDb) { miss(ask); return; }
+      try {
+        var tx = ctNeonDb.transaction('m', 'readonly'), os = tx.objectStore('m'), left = [];
+        ask.forEach(function (q) {
+          var g = os.get(q.u);
+          g.onsuccess = function () {
+            if (g.result) { ctNeonCache[q.u] = g.result; q.els.forEach(function (e) { if (ctNeonIO) ctNeonIO.unobserve(e); }); q.cbs.forEach(function (f) { f(g.result); }); }
+            else left.push(q);
+          };
+        });
+        tx.oncomplete = function () { miss(left); };
+        tx.onerror = tx.onabort = function () { miss(left); };
+      } catch (e) { miss(ask); }
+    }
+    function ctNeon(u, cb, el) {
+      if (Object.prototype.hasOwnProperty.call(ctNeonCache, u)) { cb(ctNeonCache[u]); return; }
+      var all = ctNeonAsk.concat(ctNeonQ);
+      for (var i = 0; i < all.length; i++) if (all[i].u === u) { all[i].cbs.push(cb); if (el) all[i].els.push(el); return; }
+      ctNeonAsk.push({ u: u, cbs: [cb], els: el ? [el] : [] });
+      if (el) ctNeonWatch(el);
+      if (!ctNeonAskT) { ctNeonAskT = 1; ctNeonReady.then(function () { setTimeout(ctNeonLookup, 0); }); }
+    }
+    // a stored mask is a Blob (from a worker) or a data URL (traced here);
+    // each Blob gets one object URL for the life of the page
+    var ctNeonObj = typeof WeakMap !== 'undefined' ? new WeakMap() : null;
+    function ctNeonUrl(m) {
+      if (typeof m === 'string') return m;
+      if (!ctNeonObj) return URL.createObjectURL(m);
+      var u = ctNeonObj.get(m);
+      if (!u) { u = URL.createObjectURL(m); ctNeonObj.set(m, u); }
+      return u;
+    }
+    // Only logos on screen flicker: a page of ninety-six running animations
+    // kept the browser restyling every frame even with nothing moving.
+    var ctFlickIO = null;
+    function ctFlickWatch(el) {
+      if (!ctFlickIO) {
+        if (typeof IntersectionObserver === 'undefined') { el.classList.add('ct-iv'); return; }
+        ctFlickIO = new IntersectionObserver(function (es) {
+          es.forEach(function (e) { e.target.classList.toggle('ct-iv', e.isIntersecting); });
+        });
+      }
+      ctFlickIO.observe(el);
+    }
+    function ctNeonFill(el, a) {
+      // each logo flickers on its own clock when Card Animations is on
+      el.style.setProperty('--ct-dl', (-Math.random() * 9).toFixed(2) + 's');
+      ctFlickWatch(el);
+      var paint = function (m) {
+        el.classList.remove('ct-neo-l');
+        el.innerHTML = (m[4] ? '<i class="ct-n0"></i>' : '') + '<i class="ct-n1"></i><i class="ct-n2"></i><i class="ct-n3"></i>';
+        el.style.setProperty('--ct-ix', String(m[3] || .12));
+        var lay = m[4] ? [4, 0, 1, 2] : [0, 1, 2];
+        for (var j = 0; j < lay.length; j++) {
+          var l = el.children[j];
+          l.style.webkitMaskImage = l.style.maskImage = 'url(' + ctNeonUrl(m[lay[j]]) + ')';
+        }
+      };
+      var letter = function () {
+        var ch = (String(a.n || '?').trim()[0] || '?').toUpperCase();
+        var m = ctNeonLetter(ch);
+        if (m) { paint(m); return; }
+        el.classList.add('ct-neo-l');
+        el.textContent = ch;
+      };
+      // same order as appIcon: the logo, then its glyph, then the author's avatar
+      var u = a.ic || (a.fa ? '' : ghAvatarFor(a));
+      if (!u && a.fa) { ctNeonGlyph(a.fa, function (m) { if (m) paint(m); else letter(); }); return; }
+      if (!u) { letter(); return; }
+      ctNeon(u, function (m) { if (m) paint(m); else letter(); }, el);
+    }
+    // A plugin whose logo is an icon-font glyph (Unassigned Devices' unlink,
+    // VM Backup's clone) is lit from that glyph, the same mark CA shows: drawn
+    // white, centered on its own ink, and traced like any other logo.
+    var ctNeonGlyphQ = {};
+    function ctNeonGlyph(fa, cb) {
+      var key = 'fa:' + fa;
+      if (Object.prototype.hasOwnProperty.call(ctNeonCache, key)) { cb(ctNeonCache[key]); return; }
+      if (ctNeonGlyphQ[key]) { ctNeonGlyphQ[key].push(cb); return; }
+      ctNeonGlyphQ[key] = [cb];
+      var done = function (v) { ctNeonCache[key] = v; var q = ctNeonGlyphQ[key]; delete ctNeonGlyphQ[key]; q.forEach(function (f) { f(v); }); };
+      var i = document.createElement('i');
+      i.className = fa.indexOf('icon-') === 0 ? fa : 'fa fa-' + fa;
+      i.setAttribute('aria-hidden', 'true');
+      i.style.cssText = 'position:absolute;left:-9999px;top:0;visibility:hidden';
+      document.body.appendChild(i);
+      var cs = getComputedStyle(i, '::before'), ch = String(cs.content || '').replace(/^["']|["']$/g, '');
+      var M = CT_NEO_M, font = (cs.fontWeight || '400') + ' ' + Math.round(M * .62) + 'px ' + cs.fontFamily;
+      i.remove();
+      if (!ch || ch === 'none' || ch === 'normal') { done(null); return; }
+      var draw = function () {
+        var v = null;
+        try {
+          var cv = document.createElement('canvas'), cx = cv.getContext('2d');
+          cv.width = cv.height = M;
+          cx.font = font; cx.fillStyle = '#fff'; cx.textAlign = 'left'; cx.textBaseline = 'alphabetic';
+          var m = cx.measureText(ch);
+          var l = m.actualBoundingBoxLeft || 0, r = m.actualBoundingBoxRight || m.width, up = m.actualBoundingBoxAscent || M * .5, dn = m.actualBoundingBoxDescent || 0;
+          if (r + l > 0) {
+            cx.fillText(ch, M / 2 - (r - l) / 2, M / 2 + (up - dn) / 2);
+            v = ctNeonEnc(ctNeonMasks(cv));
+          }
+        } catch (e) {}
+        done(v);
+      };
+      if (document.fonts && document.fonts.load) document.fonts.load(font, ch).then(draw, draw); else draw();
+    }
+    // The theme's neon colors. Left on Theme default it is the cyan and pink
+    // of his headers. A picked color is run through one rule so every part
+    // of the card (logo tubes, name, author, version, invaders) comes from
+    // it and still reads as neon: its hue is kept, its saturation raised to
+    // at least 60% and its lightness held between 50% and 65% (where the
+    // default cyan and pink sit), so a dark or dull pick still glows. The
+    // second color is the same hue at 80% lightness, the paler, hotter part
+    // of the same tube. A color already in that range (Unraid orange and the
+    // other presets) comes back as it was picked.
+    function ctNeonPair(theme) {
+      // the third color is the name's edge on SpaceinvaderOne V2: his red,
+      // or a deep shade of a picked color's hue
+      if (cardAccent === 'system') return /^S[23]$/.test(ctSplit(theme || cardTheme)[0]) ? ['#ffd429', '#3fdc3f', '#c4161c'] : ['#2de2e6', '#ff4fa3', '#c4161c'];
+      var v = [0, 2, 4].map(function (i) { return parseInt(cardAccent.slice(i, i + 2), 16) / 255; });
+      var mx = Math.max.apply(null, v), mn = Math.min.apply(null, v), h = 0, c = mx - mn;
+      if (c) h = mx === v[0] ? 60 * (((v[1] - v[2]) / c) % 6) : mx === v[1] ? 60 * ((v[2] - v[0]) / c + 2) : 60 * ((v[0] - v[1]) / c + 4);
+      h = (h % 360 + 360) % 360;
+      var l = (mx + mn) / 2, sat = c ? c / (1 - Math.abs(2 * l - 1)) : 0;
+      var inRange = l >= .5 && l <= .65 && (!c || sat >= .6);
+      if (c) sat = Math.max(sat, .6);
+      var p1 = inRange ? null : ctHsl(h, sat, Math.min(.65, Math.max(.5, l)));
+      var p2 = ctHsl(h, sat, .8), p3 = ctHsl(h, sat, .3);
+      return [p1 ? 'rgb(' + p1.join(',') + ')' : '#' + cardAccent, 'rgb(' + p2.join(',') + ')', 'rgb(' + p3.join(',') + ')'];
+    }
+    // A one-time note the first time a reader picks this theme: it is a fan
+    // tribute, not his work and not endorsed by him. Kept in localStorage, so
+    // it is shown once per browser and never again after any way out of it.
+    function ctSiNote() {
+      try { if (localStorage.getItem('asga_si1_note') === '1') return; } catch (e) { return; }
+      try { localStorage.setItem('asga_si1_note', '1'); } catch (e) {}
+      attentionModal('This is just a fan appreciation theme inspired by one of the community pioneers, SpaceinvaderOne.\n\nIt is not endorsed by SpaceinvaderOne.', null, { title: 'SpaceinvaderOne Theme' });
+    }
     var CT_BUILD = {
       A1: ctBuildA1,
       B1a: function (d) { return ctBuildB1(d, 'shade'); }, B1b: function (d) { return ctBuildB1(d, 'tab'); },
       B2a: function (d) { return ctBuildB2(d, 'shade'); }, B2b: function (d) { return ctBuildB2(d, 'tab'); },
-      C1: ctBuildC1, D1: ctBuildD1, E: ctBuildE
+      C1: ctBuildC1, D1: ctBuildD1, E: ctBuildE, G: ctBuildG, S1: ctBuildS1, S2: ctBuildS2
     };
     // the mockup's group classes: .tc, .md, .pst and the design's own
     var CT_FAMILY = {
       A1: ['tc', 'A1'],
       B1a: ['md', 'B1', 'cvar'], B1b: ['md', 'B1', 'cvar'], B2a: ['md', 'B2', 'cvar'], B2b: ['md', 'B2', 'cvar'],
-      C1: ['pst', 'C1'], D1: ['D1'], E: ['E']
+      C1: ['pst', 'C1'], D1: ['D1'], E: ['E'], G: ['G'], S1: ['S1'], S2: ['S1', 'S2']
     };
 
     // ---- icon fitting on a themed card ----
-    // icontone.php answers [luminance, colour, box, fit]; fit is null or
+    // icontone.php answers [luminance, color, box, fit]; fit is null or
     // [kind, plateHex, scale, tx, ty], with tx and ty already scaled. The
     // plate is the round .ct-ib the icon sits in.
     function ctApplyFit(img, fit) {
@@ -3457,11 +4492,16 @@
       if (!Array.isArray(rec)) return;
       var rgb = hexToRgb(rec[1]);
       if (rgb) ctSetTone(tile, rgb.split(', ').map(Number));
-      // the logo's second colour stripes the medal ribbon (see icontone.php)
+      // the logo's second color stripes the medal ribbon (see icontone.php)
       var hex2 = ctHexOr(rec[4]);
       if (hex2) tile.style.setProperty('--ct-rib2', '#' + hex2); else tile.style.removeProperty('--ct-rib2');
       if (Array.isArray(rec[3])) ctApplyFit(img, rec[3]);
       else if (rec[2] === 'svg') ctMeasureSvg(img);
+      // dark line art on a clear background (no tile of its own) gets a light
+      // plate wherever the plate would otherwise be dark (Theme logo V2,
+      // Default logo), so a black logo never vanishes into the card
+      var kind = Array.isArray(rec[3]) ? rec[3][0] : 'm';
+      tile.classList.toggle('ct-inkdk', typeof rec[0] === 'number' && rec[0] >= 0 && rec[0] < 70 && kind === 'm');
     }
     // Called by paintTone for an icon marked as a themed card's. The record
     // may arrive before the image is inside its card; the builder applies it
@@ -3471,7 +4511,7 @@
       var tile = img.closest && img.closest('.asga-ct');
       if (tile && img.__ctRec) ctApplyTone(tile, img, img.__ctRec);
     }
-    // The server could not rasterise this one (an SVG), so the browser, which
+    // The server could not rasterize this one (an SVG), so the browser, which
     // draws it anyway, fits it: the same measuring the mockup does, on the
     // same-origin probe image measureSvgInk() already uses.
     var ctSvgAsked = {};
@@ -3567,7 +4607,7 @@
       return m;
     }
     // An icon that failed (or never existed) becomes a letter disc on the
-    // app's colour
+    // app's color
     function ctToMono(img, a) {
       var tile = img.closest && img.closest('.asga-ct'), plate = img.parentNode;
       if (!plate) return;
@@ -3607,6 +4647,7 @@
       for (var i = 0; i < slots.length; i++) {
         var s = slots[i], k = s.getAttribute('data-ctslot');
         if (k === 'av') s.replaceWith(ctAvatar(a));
+        else if (k === 'neon') { s.removeAttribute('data-ctslot'); ctNeonFill(s, a); }
         else if (k === 'btns') s.replaceWith(buildBtns(a, tile, true));
         else if (k === 'de') {
           s.removeAttribute('data-ctslot');
@@ -3644,17 +4685,24 @@
       var fam = CT_FAMILY[key];
       for (var i = 0; i < fam.length; i++) tile.classList.add('ct-' + fam[i]);
       var d = ctData(a);
-      // a neutral grey until the icon's own colour arrives (ctApplyTone); a
+      // a neutral gray until the icon's own color arrives (ctApplyTone); a
       // hue from the name belongs only to the letter disc that stands in for
       // a missing icon (ctToMono), never to a real logo
       ctSetTone(tile, [128, 128, 128]);
       tile.setAttribute('data-ctsig', ctSig(a));
+      // what the card was drawn with for the two facts that arrive late, so
+      // an answer that changes nothing redraws nothing
+      tile.setAttribute('data-ctadd', String(ctAddedTs(a)));
+      tile.setAttribute('data-ctdl', String(a.dl));
       var cn = lbl ? ctCn(d, lbl === 'b' ? 'tab' : 'shade') : '';
-      tile.insertAdjacentHTML('beforeend', (key === 'A1' ? '' : cn) + CT_BUILD[key](d));
+      var ctHtml = CT_BUILD[key](d);
+      if (cardLogos !== 'theme') ctHtml = ctHtml.replace('<span class="ct-neo" data-ctslot="neon"></span>', ctIco(key === 'S1' ? 84 : 76));
+      tile.insertAdjacentHTML('beforeend', (key === 'A1' ? '' : cn) + ctHtml);
       // the trading card's top corner holds its star count, so its label
       // corner sits on the art panel's corner instead
       if (cn && key === 'A1') tile.querySelector('.ct-pic').insertAdjacentHTML('beforeend', cn);
       ctFill(tile, d);
+      if (key === 'G') ctGBtns(tile);
       return tile;
     }
     function ctApp(p) {
@@ -3663,11 +4711,27 @@
     }
     // The in-place repainters patch the classic card's markup; a themed card
     // is rebuilt whole instead, flash and all.
+    // Late answers (Added dates, pull counts, update dates) arrive in
+    // batches; the cards they change are redrawn together on the next frame,
+    // each once, so a batch costs the page one restyle instead of one per card.
+    var ctRebuildQ = [], ctRebuildRaf = 0;
     function ctRebuildTile(tile, a) {
       if (!tile || !tile.parentNode || !a) return;
-      var fresh = makeTile(a);
-      tile.replaceWith(fresh);
-      ctFit(fresh);
+      for (var i = 0; i < ctRebuildQ.length; i++) if (ctRebuildQ[i][0] === tile) { ctRebuildQ[i][1] = a; return; }
+      ctRebuildQ.push([tile, a]);
+      if (ctRebuildRaf) return;
+      ctRebuildRaf = requestAnimationFrame(function () {
+        ctRebuildRaf = 0;
+        var q = ctRebuildQ, fresh = [];
+        ctRebuildQ = [];
+        q.forEach(function (e) {
+          if (!e[0].parentNode) return;
+          var f = makeTile(e[1]);
+          e[0].replaceWith(f);
+          fresh.push(f);
+        });
+        fresh.forEach(ctFit);
+      });
     }
     function ctRefreshApp(a) {
       if (!a || typeof CSS === 'undefined' || !CSS.escape) return;
@@ -3676,8 +4740,38 @@
     }
     // The poster's title is one line; one that overflows scrolls on hover.
     // Measured after the card is in the page and again when widths change.
+    function ctShrink(list, floor, step, over, shown) {
+      var els = [], i;
+      for (i = 0; i < list.length; i++) list[i].style.removeProperty('font-size');
+      for (i = 0; i < list.length; i++) {
+        var e = list[i];
+        if (!e[shown] || !over(e)) continue;
+        var base = parseFloat(getComputedStyle(e).fontSize);
+        els.push({ e: e, min: base * floor, fs: base });
+      }
+      while (els.length) {
+        for (i = 0; i < els.length; i++) { var o = els[i]; o.fs = Math.max(o.min, o.fs - step); o.e.style.fontSize = o.fs + 'px'; }
+        els = els.filter(function (o) { return o.fs > o.min && over(o.e); });
+      }
+    }
     function ctFit(root) {
       root = root || document;
+      // The GitHub card's app name stays on one line: a name wider than the
+      // card is set smaller, down to 70%, and only then cut with an ellipsis.
+      // The SpaceinvaderOne title gets two lines, set smaller to fit
+      // before it is ever cut. Every card steps down together: all reads,
+      // then all writes, so a page of cards costs one layout a step, not
+      // one a card a step.
+      ctShrink(root.querySelectorAll('.asga-ct .ct-gn > span'), .7, .5, function (e) { return e.scrollWidth > e.clientWidth + 1; }, 'clientWidth');
+      ctShrink(root.querySelectorAll('.asga-ct :is(.ct-st1, .ct-mt) > span'), .65, 1, function (e) { return e.scrollHeight > e.clientHeight + 3; }, 'clientHeight');
+      // Its badges stay on one line too: a badge that would be cut by the
+      // card's edge is hidden whole, from the right, rather than half shown.
+      var rows = root.querySelectorAll('.asga-ct .ct-sbs');
+      for (var r = 0; r < rows.length; r++) {
+        var row = rows[r], kids = row.children, right = row.getBoundingClientRect().right;
+        for (var k = 0; k < kids.length; k++) kids[k].style.removeProperty('display');
+        for (k = kids.length - 1; k > 0 && kids[k].getBoundingClientRect().right > right + .5; k--) kids[k].style.display = 'none';
+      }
       var spans = root.querySelectorAll('.asga-ct .ct-ttl > span');
       for (var i = 0; i < spans.length; i++) {
         var sp = spans[i], box = sp.parentNode;
@@ -3726,7 +4820,7 @@
         if (isPinned) pb.classList.add('asga-pinned');
         btns.appendChild(pb);
       }
-      // Project always renders, greyed out when the template carries no link,
+      // Project always renders, grayed out when the template carries no link,
       // so every card in a row has the same buttons in the same places rather
       // than a row of cards whose button count varies. 347 of the 3,889 apps
       // in the feed have no Project URL at all: their template simply never
@@ -3761,9 +4855,18 @@
       // An app already on this server has nothing for Install to do. A Docker
       // container gets an Edit button instead, linking to Unraid's own
       // container editor (see tileClick); an installed plugin, which has no
-      // container template to open, keeps the plain grey Installed marker:
+      // container template to open, keeps the plain gray Installed marker:
       // arrow cursor, no hover, inert under the click handler below.
-      if (isInstalled(a)) {
+      var upd = appUpdate(a);
+      if (upd) {
+        // An update is waiting: Update takes Installed's (or Edit's) place,
+        // filled like Install because it is again the thing the card is for.
+        var upBtn = mkBtn('Update', 'asga-appupd');
+        upBtn.title = upd.kind === 'plugin' ? 'Install the new version of this plugin' : 'Pull the new image and recreate ' + upd.target.split('*').join(', ');
+        tile.setAttribute('data-updkind', upd.kind);
+        tile.setAttribute('data-updtarget', upd.target);
+        btns.appendChild(upBtn);
+      } else if (isInstalled(a)) {
         var ep = installedTemplate(a);
         if (ep) {
           var edBtn = mkBtn('Edit', 'asga-edit');
@@ -3792,7 +4895,7 @@
         for (var bi = 0; bi < btns.children.length; bi++) {
           var bn = btns.children[bi];
           bn.classList.add('ct-btn');
-          if (bn.classList.contains('asga-install')) bn.classList.add('ct-go');
+          if (bn.classList.contains('asga-install') || bn.classList.contains('asga-appupd')) bn.classList.add('ct-go');
           if (bn.classList.contains('asga-btn-installed') || bn.classList.contains('asga-edit')) bn.classList.add('ct-done');
         }
       }
@@ -3815,7 +4918,7 @@
       var head = document.createElement('div');
       head.className = 'asga-tile-head';
 
-      // The strip names the kind by colour before the glyph at its end spells
+      // The strip names the kind by color before the glyph at its end spells
       // it out, and gives the facts and the kind glyph a row of their own so
       // they never have to compete with the name or the byline for space.
       var strip = document.createElement('div');
@@ -3827,7 +4930,7 @@
       kind.insertAdjacentHTML('beforeend', (a.ty === 'plugin') ? PLUGIN_ICON : DOCKER_ICON);
       // The standing facts (stars, downloads or installs, last shipped, first
       // seen) sit in the strip beside the kind glyph rather than on a band of
-      // their own: the strip was 40px of colour holding one glyph while the
+      // their own: the strip was 40px of color holding one glyph while the
       // facts took a whole row, and merging the two hands the description the
       // room. Ages print in their short form here (8d, 3mo, 2y) since four of
       // them share the strip with the glyph; the tooltip still carries the
@@ -3869,7 +4972,7 @@
       // they have (never below the floor it sets, which the longest name in
       // the catalog clears at the narrowest card this grid draws), so every
       // card prints its whole name on one line and no card's header is ever
-      // taller than its neighbour's.
+      // taller than its neighbor's.
       var title = document.createElement('div');
       title.className = 'asga-tile-title';
       var name = document.createElement('div');
@@ -3979,7 +5082,7 @@
       // Always appended, even empty. The card is a three-band subgrid and each
       // band occupies one of the grid's own row tracks, so a card that skipped
       // its description would slide every band below it up a track and stop
-      // lining up with its neighbours.
+      // lining up with its neighbors.
       var desc = document.createElement('div');
       desc.className = 'asga-tile-desc';
       // A search marks the words it matched, and changes nothing else. The card
@@ -4018,7 +5121,7 @@
     }
     // The absolute form. CA's FirstSeen is a unix timestamp, and it floors
     // anything older than its own record-keeping to 1433000000 (Jun 2015); for
-    // those the time of day is an artefact, so the caller asks for date only.
+    // those the time of day is an artifact, so the caller asks for date only.
     function absDate(ts, withTime) {
       var d = new Date(ts * 1000);
       if (isNaN(d.getTime())) return '';
@@ -4358,7 +5461,7 @@
       // all, so it never fights fitTitles() over whether a repaint is due.
       if (grid.style.getPropertyValue('--asga-cols') !== String(cols)) {
         grid.style.setProperty('--asga-cols', cols);
-      }
+      }      alignMenuGap();
     }
     // How many of a card's categories its byline can print whole. The
     // maintainer's name never shrinks (see .asga-tile-author), so the box
@@ -4388,6 +5491,7 @@
     function fitTitles(root) {
       root = root || document.getElementById('asga-grid'); if (!root) return;
       fitCats(root);
+      ctApplyTitleZoom(root);
       ctFit(root);
       var names = root.querySelectorAll('.asga-tile-name');
       if (!names.length) return;
@@ -4419,7 +5523,7 @@
     // as the window moves, just not on every frame of the drag. The fonts
     // hook covers the first paint landing before clear-sans has loaded, when
     // the canvas would have measured the fallback face.
-    // Puts the grid heading on the same centre line as CA's first menu item
+    // Puts the grid heading on the same center line as CA's first menu item
     // ("Installed Apps"), by pulling the grid up under the search band. Only
     // ever closes a gap; a heading already level with or above the item is
     // left alone.
@@ -4466,6 +5570,7 @@
       renderGen++;
       var wrap = ensureGrid();
       if (!wrap) return;
+      geoRestore();
       renderDockerNotice();
       var list = currentList();
       var total = list.length;
@@ -4586,7 +5691,10 @@
         if (gen !== renderGen) return;
         if (typeof CSS === 'undefined' || !CSS.escape) return;
         var tile = document.querySelector('#asga-grid .asga-tile[data-apppath="' + CSS.escape(a.p) + '"]');
-        if (tile && tile.classList.contains('asga-ct')) { ctRebuildTile(tile, a); return; }
+        if (tile && tile.classList.contains('asga-ct')) {
+          if (tile.getAttribute('data-ctdl') !== String(a.dl)) ctRebuildTile(tile, a);
+          return;
+        }
         var old = tile && tile.querySelector('.asga-stat-dl');
         if (!old) return;
         old.replaceWith(statSpan('asga-stat-dl', DL_ICON, a.dl, 'pull', downloadTitle(a.dl, a.ty, a.dz)));
@@ -4760,7 +5868,7 @@
         if (o.g !== group) {
           if (group) opts += '</optgroup>';
           // g: '' is the ungrouped tier, so no optgroup ever opens for it,
-          // not even an empty-labelled one. data-mark carries the option's
+          // not even an empty-labeled one. data-mark carries the option's
           // own m property onto the optgroup markup itself, so themeSelect()
           // can draw the GitHub/Unraid glyph on the group heading by reading
           // the DOM, the same place it reads everything else about this
@@ -4791,16 +5899,6 @@
         '<select id="asga-sortsel" class="asga-sortsel">' + opts + '</select>' +
         '<a id="asga-refresh" class="asga-refreshlink" title="Refresh GitHub star data">↻</a>' +
         '<span id="asga-updated" class="asga-updated"></span></span>' +
-        // The help button opens a slide-in panel rather than navigating anywhere,
-        // so unlike the gear it is a <button>, not a link: a middle click has
-        // nothing to open in a tab. It sits immediately before the gear in the
-        // markup so it reads as the gear's left-hand neighbour in both the
-        // absolutely-positioned 7.2+ layout and 7.1's inline flow.
-        '<button type="button" id="asga-help" class="asga-help" ' +
-          'title="About and help" aria-label="About and help">' +
-          '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M16 8A8 8 0 1 1 0 8a8 8 0 0 1 16 0zM8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1z"/>' +
-          '<path d="M5.255 5.786a.237.237 0 0 0 .241.247h.825c.138 0 .248-.113.266-.25.09-.656.54-1.134 1.342-1.134.686 0 1.314.343 1.314 1.168 0 .635-.374.927-.965 1.371-.673.489-1.206 1.06-1.168 1.987l.003.217a.25.25 0 0 0 .25.246h.811a.25.25 0 0 0 .25-.25v-.105c0-.718.273-.927 1.01-1.486.609-.463 1.244-.977 1.244-2.056 0-1.511-1.276-2.241-2.673-2.241-1.267 0-2.655.59-2.75 2.286zm1.557 5.763c0 .533.425.927 1 .927.609 0 1.028-.394 1.028-.927 0-.552-.42-.94-1.028-.94-.575 0-1 .388-1 .94z"/></svg>' +
-        '</button>' +
         // Hidden by default (inline style, not a class, so CA's own CSS
         // reset on <a> elements cannot un-hide it by accident) and only
         // un-hidden by checkForUpdate() once latest.php actually reports a
@@ -4840,7 +5938,6 @@
         position: 'absolute'
       });
       document.getElementById('asga-refresh').addEventListener('click', onRefreshClick);
-      document.getElementById('asga-help').addEventListener('click', openAboutPanel);
       document.getElementById('asga-settings').addEventListener('click', function (e) {
         // a modifier key or a non-left click is the browser being asked to
         // open the real settings page itself (new tab, new window); only a
@@ -4850,6 +5947,9 @@
         e.preventDefault();
         openSettingsPanel(e.currentTarget);
       });
+      // start reading the settings as the cursor arrives, so the drawer
+      // opens already filled
+      document.getElementById('asga-settings').addEventListener('pointerenter', function () { if (!settingsJ) settingsFetch().then(function (j) { if (j && !settingsJ) settingsJ = j; }); });
       var cb = document.getElementById('asga-toggle-cb');
       cb.checked = isOn();
       cb.addEventListener('change', function () { setOn(cb.checked); });
@@ -4995,7 +6095,7 @@
     // <optgroup> elements, in document order, so the menu can never drift
     // out of step with whatever the select actually offers. curValue is
     // read once, at open time, and marks the matching item the way the sort
-    // menu always has: the accent colour alone, no tick, since a tick would
+    // menu always has: the accent color alone, no tick, since a tick would
     // knock its label out of line with every other entry.
     function appendThemeItems(menu, optList, curValue) {
       for (var i = 0; i < optList.length; i++) {
@@ -5093,21 +6193,26 @@
       }
       menu.addEventListener('click', pick);
 
+      var closers = [];
+      if (fixed) {
+        closers.push([window, 'resize']);
+        if (opts.scrollHost) closers.push([opts.scrollHost, 'scroll']);
+      }
+      armThemeMenu(btn, menu, closers);
+    }
+
+    // An open menu closes on a click outside it, on Escape, and on each
+    // [target, event] pair given (a scroll or a resize that would leave it
+    // floating away from its button); its cleanup removes it and every listener.
+    function armThemeMenu(btn, menu, closers) {
       function outside(ev) {
         if (menu.contains(ev.target) || ev.target === btn) return;
         closeThemeMenu();
       }
       function onKey(ev) { if (ev.key === 'Escape') closeThemeMenu(); }
-      function onScroll() { closeThemeMenu(); }
-      function onResize() { closeThemeMenu(); }
-
       setTimeout(function () { document.addEventListener('click', outside, true); }, 0);
       document.addEventListener('keydown', onKey, true);
-      if (fixed) {
-        window.addEventListener('resize', onResize);
-        if (opts.scrollHost) opts.scrollHost.addEventListener('scroll', onScroll);
-      }
-
+      closers.forEach(function (c) { c[0].addEventListener(c[1], closeThemeMenu); });
       openThemeMenu = {
         btn: btn,
         menu: menu,
@@ -5115,10 +6220,7 @@
           menu.remove();
           document.removeEventListener('click', outside, true);
           document.removeEventListener('keydown', onKey, true);
-          if (fixed) {
-            window.removeEventListener('resize', onResize);
-            if (opts.scrollHost) opts.scrollHost.removeEventListener('scroll', onScroll);
-          }
+          closers.forEach(function (c) { c[0].removeEventListener(c[1], closeThemeMenu); });
         }
       };
     }
@@ -5141,6 +6243,7 @@
       if (openThemeMenu) { closeThemeMenu(); return; }
       // a dialog over the drawer takes Escape itself
       if (document.querySelector('.asga-modal-ov')) return;
+      if (openDrawerNow && openDrawerNow.onBack && openDrawerNow.onBack()) return;
       closeDrawer(openDrawerNow);
     }
 
@@ -5204,7 +6307,7 @@
       closeBtn.title = 'Close';
       closeBtn.setAttribute('aria-label', 'Close');
       closeBtn.textContent = '✕';
-      closeBtn.addEventListener('click', function () { closeDrawer(d); });
+      closeBtn.addEventListener('click', function () { if (d.onBack && d.onBack()) return; closeDrawer(d); });
       actions.appendChild(closeBtn);
       header.appendChild(title);
       header.appendChild(actions);
@@ -5248,6 +6351,7 @@
       // panel, so it would otherwise be left floating on screen with its
       // trigger already gone
       closeThemeMenu();
+      if (d.resetView) d.resetView();
       d.backdrop.classList.remove('asga-open');
       d.panel.classList.remove('asga-open');
       document.body.classList.remove('asga-drawer-open');
@@ -5263,7 +6367,7 @@
       return [els.service.value, els.notif.value, els.scanDays.value, els.sort.value, els.cols.value,
         els.cardStyle.value, els.cardCorner.value, els.accentMode.value,
         els.accentMode.value === 'custom' ? els.accentColor.value.toLowerCase() : '',
-        els.hideXc.value, els.hideLang.value, els.motion.value, els.names.value, els.dataDir.value, els.token.value].join('\u0001');
+        els.hideXc.value, els.hideLang.value, els.hideLang.mode, els.motion.value, els.names.value, els.logos.value, els.menu.value, els.tsize.value, els.dataDir.value, els.token.value].join('\u0001');
     }
     function settingsDirty() {
       return settingsPanel.base != null && settingsSnap() !== settingsPanel.base;
@@ -5280,7 +6384,7 @@
     // modal or the lightbox, which are thrown away on close), so opening it a
     // second time never rebuilds the DOM or refires the network request. ----
     var aboutData = null;    // about.php's answer, or the string 'error' after a failed fetch; null means "not fetched yet"
-    var aboutPanel = null;   // the drawer object, built lazily by ensureAboutPanel()
+    var aboutPanel = null;   // the About and help section in the settings drawer (buildAboutView)
     var updateInfo = null;   // latest.php's answer, set once checkForUpdate()'s fetch lands; null means "not answered yet"
     // The sentence runUpdateCheck leaves behind ("Checking...", "You are
     // running the latest version...", a failure). The header button that
@@ -5290,10 +6394,9 @@
 
     // Confirms before leaving the page: reuses attentionModal, this plugin's
     // own confirm dialog, rather than a second one. Confirming opens the
-    // issue chooser in a new tab (openExt); cancelling closes the confirm and
+    // issue chooser in a new tab (openExt); canceling closes the confirm and
     // does nothing else.
     function reportIssue() {
-      closeDrawer(aboutPanel);
       attentionModal(
         'Reporting an issue opens this plugin\'s GitHub page in a new tab.\n\n' +
         'You will need a GitHub account, and the issue form opens with the repository\'s own template already selected.',
@@ -5302,15 +6405,59 @@
       );
     }
 
-    function ensureAboutPanel() {
-      if (aboutPanel) return aboutPanel;
-      // Check first, so it sits leftmost of the two, closest to the title and
-      // furthest from Close.
-      aboutPanel = makeDrawer('asga-about-panel', 'Unraid Modern App Store', [
-        { id: 'asga-about-checkbtn', icon: UPDATE_CHECK_ICON, title: 'Check for updates', onClick: runUpdateCheck },
-        { icon: ISSUE_ICON, title: 'Report an issue', onClick: reportIssue }
-      ]);
-      return aboutPanel;
+    // About and help is a second view of the settings drawer, opened from
+    // the header's info button so the settings view never grows a scroll
+    // bar. The view swaps in place (title, body, footer); Close and Escape
+    // step back to the settings, and closing the drawer resets it.
+    function buildAboutView(d) {
+      var view = document.createElement('div');
+      view.className = 'asga-about-view asga-settings-help';
+      var acts = document.createElement('div');
+      acts.className = 'asga-settings-help-acts';
+      var mk = function (id, icon, label, fn) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        if (id) b.id = id;
+        b.className = 'asga-settings-refreshbtn asga-settings-helpbtn';
+        b.innerHTML = icon;
+        b.appendChild(document.createTextNode(label));
+        b.addEventListener('click', fn);
+        acts.appendChild(b);
+      };
+      mk('asga-about-checkbtn', UPDATE_CHECK_ICON, 'Check for updates', runUpdateCheck);
+      mk('', ISSUE_ICON, 'Report an issue', reportIssue);
+      view.appendChild(acts);
+      var body = document.createElement('div');
+      body.className = 'asga-about-body';
+      view.appendChild(body);
+      d.body.parentNode.insertBefore(view, d.body.nextSibling);
+      aboutPanel = { body: body, el: view };
+      var title = d.panel.querySelector('.asga-drawer-title');
+      var mainTitle = title.textContent;
+      d.showAbout = function () {
+        closeThemeMenu();
+        d.panel.classList.add('asga-about-on');
+        title.textContent = 'About and help';
+        d.closeBtn.title = 'Back to settings';
+        d.closeBtn.setAttribute('aria-label', 'Back to settings');
+        view.scrollTop = 0;
+        openAboutPanel();
+        try { d.closeBtn.focus({ preventScroll: true }); } catch (e) { d.closeBtn.focus(); }
+      };
+      d.resetView = function () {
+        if (!d.panel.classList.contains('asga-about-on')) return false;
+        d.panel.classList.remove('asga-about-on');
+        title.textContent = mainTitle;
+        d.closeBtn.title = 'Close';
+        d.closeBtn.setAttribute('aria-label', 'Close');
+        return true;
+      };
+      d.onBack = function () {
+        if (!d.resetView()) return false;
+        var ab = document.getElementById('asga-about-btn');
+        if (ab) try { ab.focus({ preventScroll: true }); } catch (e) { ab.focus(); }
+        return true;
+      };
     }
 
     // one heading plus a run of plain paragraphs, built from our own copy
@@ -5358,7 +6505,7 @@
         body.appendChild(verLine);
       }
 
-      // A second, separately coloured line only when checkForUpdate() has
+      // A second, separately colored line only when checkForUpdate() has
       // actually found something newer than what is installed; updateInfo
       // stays null until that fetch lands and stays an object with
       // updateAvailable: false once it lands clean but current, so both of
@@ -5403,7 +6550,7 @@
       wnHead.textContent = 'What\'s new';
       whatsNew.appendChild(wnHead);
       if (data && data.entries && data.entries.length) {
-        data.entries.forEach(function (entry) {
+        data.entries.slice(0, 1).forEach(function (entry) {
           var ver = document.createElement('div');
           ver.className = 'asga-about-entry-version';
           ver.textContent = entry.version;
@@ -5437,7 +6584,7 @@
     }
 
     function openAboutPanel() {
-      ensureAboutPanel();
+      if (!aboutPanel) return;
       renderAboutBody();
       // fetched once per page load and cached in aboutData; reopening just
       // repaints from the cache instead of asking about.php again
@@ -5447,7 +6594,6 @@
           .then(function (j) { aboutData = j || 'error'; renderAboutBody(); })
           .catch(function () { aboutData = 'error'; renderAboutBody(); });
       }
-      openDrawer(aboutPanel, document.getElementById('asga-help'));
     }
 
     // ---- Settings panel: the same fields as the Unraid settings page
@@ -5495,17 +6641,28 @@
     // the form is. The value is the chosen codes as a comma list, the shape
     // the cfg stores, and '' whenever the switch is off.
     function addLanguageFilter(body) {
-      var sw = addSettingsSwitch(body, 'asga-set-hidelang', 'Language Filter', 'yes', 'no');
+      var sw = addSettingsSwitch(body, 'asga-set-hidelang', 'Language Filter', 'yes', 'no',
+        'Hides apps by the language their name and description are written in, from every list except Installed Apps. Exclude hides the languages you pick; Include shows only them. The Unraid language packs always show.');
+      var row = document.createElement('div');
+      row.className = 'asga-settings-row asga-settings-langfield';
+      body.appendChild(row);
+      var modeSel = addSettingsSelect(row, 'asga-set-langmode', 'Filter', [
+        { v: 'hide', label: 'Exclude' }, { v: 'only', label: 'Include' }
+      ]);
       var field = document.createElement('div');
-      field.className = 'asga-settings-field asga-settings-langfield';
+      field.className = 'asga-settings-field';
+      var flab = document.createElement('label');
+      flab.className = 'asga-settings-label';
+      flab.setAttribute('for', 'asga-set-langs');
+      flab.textContent = 'Languages';
+      field.appendChild(flab);
       var btn = document.createElement('button');
       btn.type = 'button';
       btn.id = 'asga-set-langs';
       btn.className = 'asga-settings-selectbtn';
       btn.setAttribute('aria-haspopup', 'listbox');
-      btn.setAttribute('aria-labelledby', 'asga-set-hidelang-label');
       field.appendChild(btn);
-      body.appendChild(field);
+      row.appendChild(field);
       var names = {}, picked = [];
       function ordered() {
         return Object.keys(names).filter(function (c) { return picked.indexOf(c) !== -1; });
@@ -5516,7 +6673,7 @@
           : t.length <= 3 ? t.map(function (c) { return names[c]; }).join(', ')
           : t.length + ' languages';
         btn.classList.toggle('asga-settings-placeholder', !t.length);
-        field.hidden = sw.value !== 'yes';
+        row.hidden = sw.value !== 'yes';
       }
       function openMenu() {
         closeThemeMenu();
@@ -5550,26 +6707,7 @@
           it.setAttribute('aria-selected', on ? 'true' : 'false');
           paint();
         });
-        function outside(ev) {
-          if (menu.contains(ev.target) || ev.target === btn) return;
-          closeThemeMenu();
-        }
-        function onKey(ev) { if (ev.key === 'Escape') closeThemeMenu(); }
-        setTimeout(function () { document.addEventListener('click', outside, true); }, 0);
-        document.addEventListener('keydown', onKey, true);
-        body.addEventListener('scroll', closeThemeMenu);
-        window.addEventListener('resize', closeThemeMenu);
-        openThemeMenu = {
-          btn: btn,
-          menu: menu,
-          cleanup: function () {
-            menu.remove();
-            document.removeEventListener('click', outside, true);
-            document.removeEventListener('keydown', onKey, true);
-            body.removeEventListener('scroll', closeThemeMenu);
-            window.removeEventListener('resize', closeThemeMenu);
-          }
-        };
+        armThemeMenu(btn, menu, [[body, 'scroll'], [window, 'resize']]);
       }
       btn.addEventListener('click', function (e) {
         e.stopPropagation(); e.preventDefault();
@@ -5586,10 +6724,13 @@
       paint();
       return {
         get value() { return sw.value === 'yes' ? ordered().join(',') : ''; },
-        fill: function (langs, on) {
+        get mode() { return modeSel.value; },
+        modeSel: modeSel,
+        fill: function (langs, on, mode) {
           names = langs || {};
           picked = (on || []).filter(function (c) { return names[c]; });
           sw.value = picked.length ? 'yes' : 'no';
+          modeSel.value = mode === 'only' ? 'only' : 'hide';
           paint();
         }
       };
@@ -5597,7 +6738,9 @@
     // A one-line on/off switch. A hidden two-option <select> stays the state
     // holder, so "els.x.value" reads and writes the same as the other fields;
     // its value setter is wrapped so a straight assignment moves the switch.
-    function addSettingsSwitch(body, id, labelText, onV, offV) {
+    // Clicking the label shows what the setting does, the way Unraid's own
+    // settings pages do; only the switch itself turns it on or off.
+    function addSettingsSwitch(body, id, labelText, onV, offV, helpText) {
       var field = document.createElement('div');
       field.className = 'asga-settings-switchrow';
       var label = document.createElement('span');
@@ -5629,12 +6772,31 @@
         sel.value = sel.value === onV ? offV : onV;
         sel.dispatchEvent(new Event('change'));
       });
-      label.addEventListener('click', function () { btn.click(); });
       paint();
       field.appendChild(label);
       field.appendChild(btn);
       field.appendChild(sel);
       body.appendChild(field);
+      if (helpText) {
+        var help = document.createElement('p');
+        help.className = 'asga-settings-help-text';
+        help.id = id + '-help';
+        help.hidden = true;
+        help.textContent = helpText;
+        body.appendChild(help);
+        label.classList.add('asga-settings-haslabelhelp');
+        label.setAttribute('role', 'button');
+        label.setAttribute('tabindex', '0');
+        label.setAttribute('aria-expanded', 'false');
+        label.setAttribute('aria-controls', help.id);
+        btn.setAttribute('aria-describedby', help.id);
+        var flip = function () {
+          help.hidden = !help.hidden;
+          label.setAttribute('aria-expanded', help.hidden ? 'false' : 'true');
+        };
+        label.addEventListener('click', flip);
+        label.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } });
+      }
       return sel;
     }
 
@@ -5645,7 +6807,15 @@
 
     function ensureSettingsPanel() {
       if (settingsPanel) return settingsPanel;
-      var d = makeDrawer('asga-settings-panel', 'Unraid Modern App Store Settings');
+      // the header's arrow-out button leaves for the plugin's own page in
+      // Unraid's Settings (the same page the toolbar gear links to)
+      var d = makeDrawer('asga-settings-panel', 'Unraid Modern App Store Settings', [{
+        id: 'asga-about-btn', icon: INFO_ICON, title: 'About and help',
+        onClick: function () { if (d.showAbout) d.showAbout(); }
+      }, {
+        icon: OPEN_PAGE_ICON, title: 'Open in Unraid Settings',
+        onClick: function () { if (closeDrawer(settingsPanel)) location.href = '/Settings/ModernAppStore'; }
+      }]);
       var body = d.body;
       var els = {};
 
@@ -5685,10 +6855,14 @@
       }
 
       addSection('General');
-      els.service = addSettingsSwitch(body, 'asga-set-service', 'Enable Unraid Modern App Store', 'enabled', 'disabled');
-      els.notif = addSettingsSwitch(body, 'asga-set-notif', 'Enable Notifications', 'enabled', 'disabled');
-      els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Incompatible Apps Filter', 'yes', 'no');
+      els.service = addSettingsSwitch(body, 'asga-set-service', 'Enable Unraid Modern App Store', 'enabled', 'disabled',
+        'Turns the modern grid on or off. Off hands the Apps page back to Community Applications\u2019 own view.');
+      els.notif = addSettingsSwitch(body, 'asga-set-notif', 'Enable Notifications', 'enabled', 'disabled',
+        'Posts a note to Unraid\u2019s notification area when no GitHub token is set, once when the plugin starts.');
+      els.hideXc = addSettingsSwitch(body, 'asga-set-hidexc', 'Incompatible Apps Filter', 'yes', 'no',
+        'Hides apps Community Applications marks as not compatible with this Unraid version, from every list except Installed Apps.');
       els.hideLang = addLanguageFilter(body);
+      themeSettingsSelect(els.hideLang.modeSel);
 
       // token: a password input that never carries the saved secret (the
       // endpoint never returns it either), plus a clear-token control that
@@ -5715,7 +6889,7 @@
         { v: '6h', label: 'Every 6 hours' }, { v: '12h', label: 'Every 12 hours' },
         { v: '1', label: 'Every day' }, { v: '2', label: 'Every 2 days' },
         { v: '3', label: 'Every 3 days' }, { v: '7', label: 'Every week' },
-        { v: 'off', label: 'Off (new apps still fetched hourly)' }
+        { v: 'off', label: 'Off' }
       ]);
       themeSettingsSelect(els.scanDays);
       // built FROM SORT_OPTS via the same helper the toolbar's own sort
@@ -5733,32 +6907,11 @@
       els.dataDir = addSettingsField(body, 'asga-set-datadir', 'Database Directory', dataDirInput);
 
       addSection('Cards');
-      // The design and where its status label sits, side by side in one
-      // field; the label picker shows for every design. Each select sits in its own span because the
-      // themed button is inserted beside its select in the select's parent.
-      els.cardStyle = addSettingsSelect(body, 'asga-set-cardtheme', 'Card Theme', CT_STYLES.map(function (t) { return { v: t[0], label: t[1] }; }));
-      var pair = document.createElement('div');
-      pair.className = 'asga-settings-pair';
-      var styleBox = document.createElement('span');
-      var cornerBox = document.createElement('span');
-      cornerBox.className = 'asga-settings-pair-b';
-      els.cardStyle.parentNode.appendChild(pair);
-      styleBox.appendChild(els.cardStyle);
-      els.cardCorner = document.createElement('select');
-      els.cardCorner.className = 'asga-settings-select';
-      els.cardCorner.id = 'asga-set-cardcorner';
-      els.cardCorner.setAttribute('aria-label', 'Status label');
-      CT_LABELS.forEach(function (c) {
-        var o = document.createElement('option');
-        o.value = c[0]; o.textContent = c[1];
-        els.cardCorner.appendChild(o);
-      });
-      cornerBox.appendChild(els.cardCorner);
-      pair.appendChild(styleBox); pair.appendChild(cornerBox);
+      // The design and its accent share a row, since they are picked together;
+      // where the status label sits goes beside Cards per Row.
+      var rowT = addRow();
+      els.cardStyle = addSettingsSelect(rowT, 'asga-set-cardtheme', 'Card Theme', CT_STYLES.map(function (t) { return { v: t[0], label: t[1] }; }));
       themeSettingsSelect(els.cardStyle);
-      themeSettingsSelect(els.cardCorner);
-      var cornerBtn = document.getElementById('asga-set-cardcorner');
-      if (cornerBtn) { cornerBtn.title = 'Status label'; cornerBtn.setAttribute('aria-label', 'Status label'); }
 
       var row2 = addRow();
       // Two to MAX_COLS: more per row means smaller cards. fitColumns() hides
@@ -5768,10 +6921,8 @@
       els.cols = addSettingsSelect(row2, 'asga-set-cols', 'Cards per Row', colsOpts);
       themeSettingsSelect(els.cols);
       fitColumns(); // hide the counts this window cannot show, before the saved settings arrive
-      // accent: the select, and the colour well beside it when Custom
-      els.accentMode = addSettingsSelect(row2, 'asga-set-accentmode', 'Accent Colour', [
-        { v: 'system', label: 'Unraid' }, { v: 'custom', label: 'Custom' }
-      ]);
+      // accent: the select, and the color well beside it when Custom
+      els.accentMode = addSettingsSelect(rowT, 'asga-set-accentmode', 'Theme Accent', CT_ACCENTS.map(function (c) { return { v: c[0], label: c[1] }; }));
       var accentPair = document.createElement('div');
       accentPair.className = 'asga-settings-pair';
       var accentBox = document.createElement('span');
@@ -5787,20 +6938,48 @@
       colorIn.id = 'asga-set-accentcolor';
       colorIn.className = 'asga-settings-color';
       colorIn.value = '#ff8c2f';
-      colorIn.setAttribute('aria-label', 'Custom card accent colour');
+      colorIn.setAttribute('aria-label', 'Custom card accent color');
       colorRow.appendChild(colorIn);
       accentPair.appendChild(colorRow);
       els.accentColor = colorIn; els.colorRow = colorRow;
+      els.cardCorner = addSettingsSelect(row2, 'asga-set-cardcorner', 'Status Label', CT_LABELS.map(function (c) { return { v: c[0], label: c[1] }; }));
+      themeSettingsSelect(els.cardCorner);
 
-      els.names = addSettingsSelect(body, 'asga-set-names', 'App Name Case', [
-        { v: 'theme', label: 'Theme default' }, { v: 'author', label: 'As the author wrote it' },
+      var row3 = addRow();
+      els.names = addSettingsSelect(row3, 'asga-set-names', 'App Name Case', [
+        { v: 'theme', label: 'Theme default' }, { v: 'author', label: 'Author default' },
         { v: 'upper', label: 'ALL CAPS' }, { v: 'title', label: 'Title Case' }, { v: 'lower', label: 'lowercase' }
       ]);
       themeSettingsSelect(els.names);
-      els.motion = addSettingsSwitch(body, 'asga-set-motion', 'Card Animations', 'on', 'off');
+      els.tsize = addSettingsSelect(row3, 'asga-set-tsize', 'App Name Size', CT_TSIZES.map(function (k) {
+        return { v: k, label: k === 'md' ? 'Theme default' : k + ' px' };
+      }));
+      themeSettingsSelect(els.tsize);
+      ctTsizeSel = els.tsize;
+      var row4 = addRow();
+      els.logos = addSettingsSelect(row4, 'asga-set-logos', 'App Logos', [
+        { v: 'theme', label: 'Theme logo' }, { v: 'framed', label: 'Theme logo V2' }, { v: 'plain', label: 'Default logo' }
+      ]);
+      themeSettingsSelect(els.logos);
+      els.menu = addSettingsSwitch(body, 'asga-set-menu', 'Side Menu Styling', 'theme', 'off',
+        'Styles the left menu to match the card theme: its colors, and how the page you are on is marked. Off keeps the menu\u2019s plain look.');
+      els.motion = addSettingsSwitch(body, 'asga-set-motion', 'Card Animations', 'on', 'off',
+        'The card themes\u2019 hover effects: the lift, the medal spin, the shine and the moving invaders. Off keeps every card still.');
+      buildAboutView(d);
 
       // Live preview: the grid behind the drawer follows every change, and
       // Apply saves it; closing with changes asks first (askSaveSettings).
+      // SpaceinvaderOne green is that theme's color, so only its themes offer it
+      els.siAccent = function () {
+        var si = /^S[12]$/.test(els.cardStyle.value);
+        var g = els.accentMode.querySelector('option[value="3fdc3f"]');
+        if (g) g.hidden = !si;
+        if (!si && els.accentMode.value === '3fdc3f') { els.accentMode.value = 'system'; els.accentMode.dispatchEvent(new Event('change')); }
+      };
+      els.cardStyle.addEventListener('change', function () {
+        els.siAccent();
+        if (/^S[12]$/.test(els.cardStyle.value)) ctSiNote();
+      });
       var preview = function () {
         colorRow.hidden = els.accentMode.value !== 'custom';
         colorIn.title = colorIn.value;
@@ -5808,17 +6987,29 @@
         ctSetLook(look.theme, look.accent);
         ctSetMotion(look.motion);
         ctSetNames(look.names);
+        ctSetLogos(look.logos);
+        ctSetTitleSize(look.tsize);
+        menuStyle = ctMenuOr(els.menu.value);
+        ctMarkMenu();
       };
       els.cardStyle.addEventListener('change', preview);
       els.cardCorner.addEventListener('change', preview);
       els.motion.addEventListener('change', preview);
       els.names.addEventListener('change', preview);
+      els.logos.addEventListener('change', preview);
+      els.menu.addEventListener('change', preview);
+      els.tsize.addEventListener('change', preview);
       els.cols.addEventListener('change', function () {
         cardsPerRow = colsOr(els.cols.value, cardsPerRow);
         fitColumns();
         fitTitles();
       });
-      els.accentMode.addEventListener('change', preview);
+      els.accentMode.addEventListener('change', function () {
+        // Custom starts from the color last shown, so a preset can be fine-tuned
+        var m = els.accentMode.value;
+        if (m !== 'custom' && m !== 'system') colorIn.value = '#' + m;
+        preview();
+      });
       colorIn.addEventListener('input', preview);
 
       var foot = document.createElement('div');
@@ -5829,7 +7020,7 @@
       applyBtn.type = 'button';
       applyBtn.className = 'asga-settings-apply';
       applyBtn.textContent = 'Apply';
-      applyBtn.addEventListener('click', function () { applySettingsPanel(); });
+      applyBtn.addEventListener('click', function () { applySettingsPanel(function () { closeDrawer(settingsPanel, true); }); });
       var refreshBtn = document.createElement('button');
       refreshBtn.type = 'button';
       refreshBtn.className = 'asga-settings-refreshbtn';
@@ -5854,12 +7045,13 @@
     // every GET (panel open) and every successful POST (apply / clear token),
     // so the form always shows exactly what is now on disk
     function fillSettingsForm(j) {
+      settingsJ = j;
       var els = settingsPanel.els;
       els.service.value = (j.service === 'disabled') ? 'disabled' : 'enabled';
       els.notif.value = (j.notifications === 'disabled') ? 'disabled' : 'enabled';
       els.scanDays.value = j.scanDays || '1';
       // same validity test optFor() backs the saved-sort read with, so a
-      // value this select doesn't recognise leaves the field as it was
+      // value this select doesn't recognize leaves the field as it was
       // rather than selecting nothing
       if (j.defaultSort && optFor(j.defaultSort).v === j.defaultSort) els.sort.value = j.defaultSort;
       els.cols.value = j.cardsPerRow ? String(j.cardsPerRow) : '5';
@@ -5868,16 +7060,23 @@
       var split = ctSplit(ctThemeOr(j.cardTheme));
       els.cardStyle.value = split[0];
       els.cardCorner.value = split[1];
-      els.accentMode.value = lookAccent === 'system' ? 'system' : 'custom';
+      els.accentMode.value = ctAccentMode(lookAccent);
       if (lookAccent !== 'system') els.accentColor.value = '#' + lookAccent;
       els.colorRow.hidden = els.accentMode.value !== 'custom';
+      if (els.siAccent) els.siAccent();
       savedTheme = ctThemeOr(j.cardTheme); savedAccent = lookAccent;
       els.hideXc.value = j.hideIncompatible ? 'yes' : 'no';
-      els.hideLang.fill(j.languages, j.hideLanguages);
+      els.hideLang.fill(j.languages, j.hideLanguages, j.langMode);
       els.motion.value = j.cardMotion === false ? 'off' : 'on';
       savedMotion = j.cardMotion !== false;
       els.names.value = ctNamesOr(j.cardNames);
       savedNames = ctNamesOr(j.cardNames);
+      els.logos.value = ctLogosOr(j.cardLogos);
+      savedLogos = ctLogosOr(j.cardLogos);
+      els.menu.value = ctMenuOr(j.menuStyle);
+      savedMenu = ctMenuOr(j.menuStyle);
+      els.tsize.value = ctTitleSizeOr(j.titleSize);
+      savedTitleSize = ctTitleSizeOr(j.titleSize);
       els.accentColor.title = els.accentColor.value;
       els.dataDir.value = j.dataDir || '';
       // the token field is ALWAYS rendered empty: the endpoint never sends
@@ -5900,21 +7099,39 @@
       settingsPanel.base = settingsSnap();
     }
 
+    // The settings are fetched before the drawer slides in, never after:
+    // filling the form while it is on screen rewrote its labels, showed or
+    // hid rows (the token's Clear button, the language list, the Loading
+    // line) and moved the text under the reader's eye. The last answer is
+    // kept, so a reopen paints the form at once and the fresh read only
+    // touches it if something on disk changed. The first read is started
+    // when the cursor reaches the button, so a click rarely waits; if the
+    // server is slow the drawer opens after 600ms with what it has.
+    var settingsJ = null, settingsReq = null;
+    function settingsFetch() {
+      if (!settingsReq) {
+        settingsReq = fetch(PREFIX + 'settings.php?_=' + Date.now())
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .catch(function () { return null; })
+          .then(function (j) { settingsReq = null; return j; });
+      }
+      return settingsReq;
+    }
     function openSettingsPanel(opener) {
-      var d = ensureSettingsPanel();
-      openDrawer(d, opener);
-      // re-read every time the panel opens, never cached: the settings page
-      // may have changed these in another tab, and this panel claims to
-      // mirror it, so it has to ask again rather than trust a stale copy
-      setSettingsStatus('Loading…');
-      fetch(PREFIX + 'settings.php?_=' + Date.now())
-        .then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (j) {
-          if (!j) { setSettingsStatus('Could not load settings.'); return; }
-          fillSettingsForm(j);
-          setSettingsStatus('');
-        })
-        .catch(function () { setSettingsStatus('Could not load settings.'); });
+      var d = ensureSettingsPanel(), shown = false, req = settingsFetch();
+      var apply = function (j) {
+        if (!j) { if (!settingsJ) setSettingsStatus('Could not load settings.'); return; }
+        var same = settingsJ && JSON.stringify(j) === JSON.stringify(settingsJ);
+        settingsJ = j;
+        // a fresh read that matches what is shown changes nothing on screen,
+        // and never overwrites what the reader has started to edit
+        if (!same && (!shown || !settingsDirty())) fillSettingsForm(j);
+        setSettingsStatus('');
+      };
+      var show = function () { if (shown) return; shown = true; openDrawer(d, opener); };
+      if (settingsJ) { fillSettingsForm(settingsJ); show(); req.then(apply); return; }
+      var late = setTimeout(function () { setSettingsStatus('Loading…'); show(); }, 600);
+      req.then(function (j) { clearTimeout(late); apply(j); show(); });
     }
 
     // Unraid's webGui drops any POST that doesn't carry its CSRF token: the
@@ -5968,8 +7185,12 @@
       params.set('CARD_ACCENT', look.accent);
       params.set('CARD_MOTION', look.motion ? 'on' : 'off');
       params.set('CARD_NAMES', look.names);
+      params.set('CARD_LOGOS', look.logos);
+      params.set('MENU_STYLE', ctMenuOr(els.menu.value));
+      params.set('TITLE_SIZE', look.tsize);
       params.set('HIDE_INCOMPATIBLE', els.hideXc.value);
       params.set('HIDE_LANGUAGES', els.hideLang.value);
+      params.set('LANG_MODE', els.hideLang.mode);
       params.set('DATA_DIR', els.dataDir.value);
       postSettingsForm(params, function (j) {
         // an empty or unparsable body lands here as j === null, same as any
@@ -5987,6 +7208,7 @@
         cardsPerRow = savedCols = colsOr(j.cardsPerRow, cardsPerRow);
         hideIncompatible = !!j.hideIncompatible;
         hideLangs = new Set(j.hideLanguages || []);
+        langMode = j.langMode === 'only' ? 'only' : 'hide';
         // the previewed look is now the saved one
         savedTheme = j.cardTheme != null ? ctThemeOr(j.cardTheme) : look.theme;
         savedAccent = j.cardAccent != null ? ctAccentOr(j.cardAccent) : look.accent;
@@ -5995,6 +7217,11 @@
         ctSetMotion(savedMotion);
         savedNames = j.cardNames != null ? ctNamesOr(j.cardNames) : look.names;
         ctSetNames(savedNames);
+        savedLogos = j.cardLogos != null ? ctLogosOr(j.cardLogos) : look.logos;
+        ctSetLogos(savedLogos);
+        savedMenu = menuStyle = j.menuStyle != null ? ctMenuOr(j.menuStyle) : ctMenuOr(els.menu.value);
+        savedTitleSize = j.titleSize != null ? ctTitleSizeOr(j.titleSize) : look.tsize;
+        ctSetTitleSize(savedTitleSize);
         ctMarkAll();
         // render redraws the list under the new filter; fitColumns and
         // fitTitles measure the tiles it drew, so it has to come first
@@ -6176,7 +7403,6 @@
         setCheckStatus('Version ' + r.version + ' is available. Update it from the Plugins page.');
         return;
       }
-      closeDrawer(aboutPanel);
       attentionModal(
         'Version ' + r.version + ' is available. This server has ' + r.installedVersion + '.\n\n' +
         'Updating installs the new version now and replaces the plugin\'s files. Unraid shows its own progress window while it runs, and the Apps page reloads when it finishes.',
@@ -6272,9 +7498,228 @@
         else on = it.classList.contains('allApps') || cat === 'All';
         it.classList.toggle('asga-menu-cur', !!on);
       }
+      alignMenuGap();
+    }
+    // The gap between the menu's longest entry and the first card matches the
+    // gap between the last card and the window's right edge. The menu column
+    // hugs its longest entry and the content column's left padding takes up
+    // the difference. Only while the two sit side by side; on a narrow window
+    // CA stacks or hides the menu and its own layout stands.
+    var menuGapRaf = 0;
+    function alignMenuGap() {
+      if (menuGapRaf) return;
+      menuGapRaf = requestAnimationFrame(function () {
+        menuGapRaf = 0;
+        var main = document.querySelector('.mainArea'), menu = document.querySelector('.menuItems');
+        var grid = document.getElementById('asga-grid');
+        if (!main || !menu || !grid) return;
+        var tiles = grid.querySelectorAll('.asga-tile');
+        var mb = menu.getBoundingClientRect(), t0 = tiles.length && tiles[0].getBoundingClientRect();
+        if (!document.body.classList.contains('asga-active') || !t0 || !mb.width || mb.right > t0.left + 1 || mb.bottom < t0.top) {
+          // stacked or hidden menu (or the store is off): CA's own layout
+          if (menu.style.width || main.style.paddingLeft || menu.style.marginTop) { menu.style.width = ''; menu.style.flexShrink = ''; main.style.paddingLeft = ''; menu.style.removeProperty('margin-top'); }
+          var band = document.querySelector('.searchAreaHolder .searchArea');
+          if (band && (band.style.marginLeft || band.style.marginRight)) { band.style.removeProperty('margin-left'); band.style.removeProperty('margin-right'); }
+          return;
+        }
+        // Labels are measured unwrapped, to the end of their text (the
+        // highlight's padding only shows on hover and the current page).
+        // Nothing is written when the gaps already match, so the grid's own
+        // resize handling never sets this off in a loop.
+        // CA's menu is a flex item that gives way to the content column, so
+        // it would squeeze back and wrap its longer labels; it holds its size
+        watchMenuItems();
+        var was = menu.style.width;
+        menu.style.flexShrink = '0';
+        menu.style.width = 'max-content';
+        var longest = 0;
+        menu.querySelectorAll('.caMenu .caMenuItem, .caMenu .startupButton').forEach(function (e) {
+          var r = e.getBoundingClientRect();
+          if (r.width) longest = Math.max(longest, r.right - (parseFloat(getComputedStyle(e).paddingRight) || 0));
+        });
+        var fitN = Math.ceil(menu.getBoundingClientRect().width);
+        // a styled menu is a panel, so the gap runs from its edge
+        if (document.body.hasAttribute('data-asga-menu')) longest = menu.getBoundingClientRect().right;
+        menu.style.width = was;
+        if (!longest) return;
+        // CA fills the category list in two passes, so the first fit sees a
+        // shorter list. The fit never shrinks at one window size (and starts
+        // from the last visit's), so the column does not jump when the rest
+        // of the list lands.
+        var gk = geoKey(), ml = menu.getBoundingClientRect().left;
+        if (!menuFloor || menuFloor.k !== gk) menuFloor = { k: gk, w: 0, l: 0 };
+        fitN = Math.max(fitN, menuFloor.w); longest = Math.max(longest, ml + menuFloor.l);
+        menuFloor.w = fitN; menuFloor.l = longest - ml;
+        var fit = fitN + 'px';
+        if (was !== fit) menu.style.width = fit;
+        // the grid can take back part of a padding change (its columns
+        // re-fit), so the padding is nudged until the two gaps settle
+        for (var k = 0; k < 4; k++) {
+          var top = tiles[0].getBoundingClientRect().top, t1 = tiles[0].getBoundingClientRect().left, rr = 0;
+          for (var i = 0; i < tiles.length && tiles[i].getBoundingClientRect().top === top; i++) rr = Math.max(rr, tiles[i].getBoundingClientRect().right);
+          var miss = (t1 - longest) - (document.documentElement.clientWidth - rr);
+          if (Math.abs(miss) < 1) break;
+          var pad = parseFloat(getComputedStyle(main).paddingLeft) || 0;
+          main.style.paddingLeft = Math.max(0, pad - miss).toFixed(1) + 'px';
+        }
+        alignSearchBand(tiles);
+        // a styled menu is a panel whose top edge sits level with the search
+        // box's; the plain menu keeps Home on the search box's line
+        var sb = document.getElementById('searchBox');
+        if (document.body.hasAttribute('data-asga-menu') && sb && sb.getBoundingClientRect().height) {
+          var d = sb.getBoundingClientRect().top - menu.getBoundingClientRect().top;
+          if (Math.abs(d) >= 0.5) menu.style.setProperty('margin-top', 'calc(' + getComputedStyle(menu).marginTop + ' + ' + d.toFixed(1) + 'px)', 'important');
+          // and its first label (Home) sits on the search box's text line
+          var first = menuFirstText(menu);
+          if (first) {
+            var rg = document.createRange(); rg.selectNodeContents(first);
+            var fr = rg.getBoundingClientRect(), sr = sb.getBoundingClientRect();
+            var dy = (sr.top + sr.height / 2) - (fr.top + fr.height / 2);
+            if (fr.height && Math.abs(dy) >= 0.5) {
+              var pt = parseFloat(getComputedStyle(menu).paddingTop) || 0;
+              menu.style.setProperty('padding-top', Math.max(0, pt + dy).toFixed(1) + 'px', 'important');
+            }
+            // and the divider under Home runs along the search box's bottom edge
+            var hr = menu.querySelector('.caMenu hr'), sbB = sb.getBoundingClientRect().bottom;
+            if (hr && hr.getBoundingClientRect().top > fr.bottom) {
+              var dh = (sbB - 1) - hr.getBoundingClientRect().top;
+              if (Math.abs(dh) >= 0.5) {
+                var hm = parseFloat(getComputedStyle(hr).marginTop) || 0;
+                hr.style.setProperty('margin-top', Math.max(0, hm + dh).toFixed(1) + 'px', 'important');
+              }
+            }
+          }
+        } else {
+          if (menu.style.marginTop) menu.style.removeProperty('margin-top');
+          if (menu.style.paddingTop) menu.style.removeProperty('padding-top');
+          var hr0 = menu.querySelector('.caMenu hr');
+          if (hr0 && hr0.style.marginTop) hr0.style.removeProperty('margin-top');
+        }
+        // the heading lines up with the menu, so it follows the menu's final place
+        alignHeading();
+        geoSave(menu, main);
+      });
+    }
+    // The settled layout (menu width, content padding, band margins, heading
+    // offset) is kept per window width and menu style, and put back before
+    // the first render, so a reload paints in its final place instead of
+    // nudging into it as the menu and the grid are measured.
+    var GEO_KEY = 'asga-geo-v1', menuFloor = null, geoLast = '';
+    function geoKey() { return window.innerWidth + '|' + (document.body.getAttribute('data-asga-menu') || '') + '|' + (document.body.classList.contains('asga-active') ? 1 : 0); }
+    function geoSave(menu, main) {
+      if (window.scrollY !== 0) return;
+      var band = document.querySelector('.searchAreaHolder .searchArea'), view = document.getElementById('asga-view');
+      var g = { k: geoKey(), fw: menuFloor ? menuFloor.w : 0, fl: menuFloor ? menuFloor.l : 0, mw: menu.style.width, pl: main.style.paddingLeft,
+        mt: menu.style.getPropertyValue('margin-top'), pt: menu.style.getPropertyValue('padding-top'),
+        bl: band ? band.style.getPropertyValue('margin-left') : '', br: band ? band.style.getPropertyValue('margin-right') : '',
+        vm: view ? view.style.marginTop : '', hm: (menu.querySelector('.caMenu hr') || { style: { getPropertyValue: function () { return ''; } } }).style.getPropertyValue('margin-top'), mh: menu.querySelector('#category_list li') ? Math.round(menu.getBoundingClientRect().height) : 0 };
+      var str = JSON.stringify(g);
+      if (str === geoLast) return;
+      geoLast = str;
+      try { localStorage.setItem(GEO_KEY, str); } catch (e) {}
+    }
+    var geoDone = false;
+    function geoRestore() {
+      if (geoDone) return;
+      geoDone = true;
+      var g = null;
+      try { g = JSON.parse(localStorage.getItem(GEO_KEY) || 'null'); } catch (e) {}
+      if (!g || g.k !== geoKey()) return;
+      var main = document.querySelector('.mainArea'), menu = document.querySelector('.menuItems');
+      var band = document.querySelector('.searchAreaHolder .searchArea'), view = document.getElementById('asga-view');
+      if (!main || !menu) return;
+      menuFloor = { k: g.k, w: g.fw || 0, l: g.fl || 0 };
+      if (g.mw) { menu.style.flexShrink = '0'; menu.style.width = g.mw; }
+      if (g.pl) main.style.paddingLeft = g.pl;
+      if (g.mt) menu.style.setProperty('margin-top', g.mt, 'important');
+      if (g.pt) menu.style.setProperty('padding-top', g.pt, 'important');
+      if (band && g.bl) band.style.setProperty('margin-left', g.bl, 'important');
+      if (band && g.br) band.style.setProperty('margin-right', g.br, 'important');
+      if (view && g.vm) view.style.marginTop = g.vm;
+      var hr = menu.querySelector('.caMenu hr');
+      if (hr && g.hm) hr.style.setProperty('margin-top', g.hm, 'important');
+      // the panel holds the full list's height until CA's categories land
+      if (g.mh && document.body.hasAttribute('data-asga-menu')) {
+        menu.style.minHeight = g.mh + 'px';
+        var t0 = Date.now(), hold = setInterval(function () {
+          if (document.querySelector('#category_list .caMenuItem[data-category]') || Date.now() - t0 > 90000) { clearInterval(hold); menu.style.minHeight = ''; }
+        }, 400);
+      }
+    }
+    // the first visible text node in the side menu (Home), for alignMenuGap
+    function menuFirstText(menu) {
+      var w = document.createTreeWalker(menu, NodeFilter.SHOW_TEXT, null), n;
+      while ((n = w.nextNode())) {
+        if (!n.nodeValue.trim() || !n.parentElement || !n.parentElement.getClientRects().length) continue;
+        return n;
+      }
+      return null;
+    }
+    // The search band above the grid starts where the first card starts and
+    // ends where the last one in the row ends, so the search box, Sort By and
+    // the settings button line up with the cards under them.
+    function alignSearchBand(tiles) {
+      var band = document.querySelector('.searchAreaHolder .searchArea');
+      if (!band) return;
+      var top = tiles[0].getBoundingClientRect().top, l = tiles[0].getBoundingClientRect().left, rr = 0;
+      for (var i = 0; i < tiles.length && tiles[i].getBoundingClientRect().top === top; i++) rr = Math.max(rr, tiles[i].getBoundingClientRect().right);
+      for (var k = 0; k < 3; k++) {
+        var bb = band.getBoundingClientRect(), cs = getComputedStyle(band);
+        var dl = bb.left - l, dr = rr - bb.right;
+        if (Math.abs(dl) < 1 && Math.abs(dr) < 1) break;
+        // CA and the store's own sheet both set this margin !important
+        band.style.setProperty('margin-left', ((parseFloat(cs.marginLeft) || 0) - dl).toFixed(1) + 'px', 'important');
+        band.style.setProperty('margin-right', ((parseFloat(cs.marginRight) || 0) - dr).toFixed(1) + 'px', 'important');
+      }
+    }
+    window.addEventListener('resize', alignMenuGap);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(alignMenuGap);
+    // A menu label changes width when a font arrives, the theme's caps go on,
+    // or CA fills in its category list; each one has to re-fit the column.
+    var menuRO = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(function () { alignMenuGap(); }) : null;
+    function watchMenuItems() {
+      if (!menuRO) return;
+      // the lists too: CA adds the category entries after the page is up,
+      // and a list that gains entries grows taller
+      document.querySelectorAll('.menuItems, .menuItems .caMenu, #category_list, .menuItems .caMenu .caMenuItem, .menuItems .caMenu .startupButton').forEach(function (e) {
+        if (!e.__asgaRO) { e.__asgaRO = 1; menuRO.observe(e); }
+      });
     }
 
     // left-menu category clicks filter our grid (capture phase, we don't stop CA)
+    // CA fills its category menu from a file it rebuilds with every feed
+    // download, through a request that queues behind its other work: the menu
+    // stays empty for a long while, and during a rebuild CA answers "Category
+    // list N/A". The last real list CA gave is kept and shown at once in the
+    // meantime (its entries marked data-asga-cached), CA is asked again until
+    // its own list lands, and that list replaces the copy and becomes the new one.
+    var CAT_KEY = 'asga-cats-v1', catTries = 0, catTimer = 0;
+    function catFill() {
+      var ul = document.getElementById('category_list');
+      if (!ul) return;
+      if (!ul.__asgaCat) { ul.__asgaCat = 1; new MutationObserver(function () { try { catFill(); } catch (e) {} }).observe(ul, { childList: true }); }
+      var real = ul.querySelector('.caMenuItem[data-category]'), ours = ul.querySelector('[data-asga-cached]');
+      if (real && !ours) {
+        clearTimeout(catTimer); catTimer = 0;
+        var c = ul.cloneNode(true);
+        c.querySelectorAll('.selectedMenu, .asga-menu-cur').forEach(function (e) { e.classList.remove('selectedMenu', 'asga-menu-cur'); });
+        c.querySelectorAll('[style]').forEach(function (e) { e.removeAttribute('style'); });
+        try { localStorage.setItem(CAT_KEY, c.innerHTML); } catch (e) {}
+        return;
+      }
+      if (real) return;
+      // empty, or CA's N/A stub: ask CA again shortly
+      if (ul.textContent.trim() && !catTimer && catTries < 12 && typeof window.getCategories === 'function') {
+        catTimer = setTimeout(function () { catTimer = 0; catTries++; try { window.getCategories(); } catch (e) {} }, 2500 + catTries * 1500);
+      }
+      var html = null;
+      try { html = localStorage.getItem(CAT_KEY); } catch (e) {}
+      if (!html) { if (ul.textContent.trim()) ul.textContent = ''; return; }
+      ul.innerHTML = html;
+      for (var i = 0; i < ul.children.length; i++) ul.children[i].setAttribute('data-asga-cached', '1');
+      ul.querySelectorAll('.caMenuItem').forEach(function (e) { e.classList.add('caMenuEnabled'); e.classList.remove('caMenuDisabled'); });
+      markCurrentCategory();
+    }
     function wireCategories() {
       if (document.body.__asgaCatWired) return;
       document.body.__asgaCatWired = true;
@@ -6453,7 +7898,7 @@
 
     // One themed tooltip for every title inside the plugin's own UI. The native
     // one waits over a second, renders in system chrome, and is easy to miss on
-    // a greyed-out button, which is exactly where the reason matters. The title
+    // a grayed-out button, which is exactly where the reason matters. The title
     // moves to data-asga-tip on first hover so the native one never doubles up;
     // code that later rewrites .title is picked up on the next hover.
     function wireTips() {
@@ -6469,6 +7914,8 @@
         var text = el.getAttribute('data-asga-tip');
         if (!text || !document.contains(el)) return;
         tip.textContent = text;
+        // measured at the left edge, so the last spot never squeezes its width
+        tip.style.left = '0px'; tip.style.top = '0px';
         tip.classList.add('asga-tip-on');
         var r = el.getBoundingClientRect(), t = tip.getBoundingClientRect();
         var left = Math.max(8, Math.min(window.innerWidth - t.width - 8, r.left + r.width / 2 - t.width / 2));
@@ -6480,6 +7927,9 @@
         if (!isOn() || !e.target.closest) return;
         var el = e.target.closest('[title], [data-asga-tip]');
         if (!el || !el.closest('#asga-view, .asga-bar, .asga-drawer-panel, .asga-modal')) { if (cur) hide(); return; }
+        // no hover notes on the cards: moving across the grid kept popping
+        // them up; the native title is dropped too, so neither shows
+        if (el.closest('.asga-tile')) { if (el.hasAttribute('title')) el.removeAttribute('title'); if (cur) hide(); return; }
         if (el.hasAttribute('title')) {
           if (el.title) el.setAttribute('data-asga-tip', el.title);
           el.removeAttribute('title');
@@ -6496,6 +7946,7 @@
     }
 
     function attachUI() {
+      catFill();
       addSortBar();
       wireSearch();
       wireCategories();
@@ -6521,7 +7972,7 @@
     // localStorage and it never shows again; the next announcement gets a
     // new id. It only opens over our own grid, so with the modern view off it
     // waits for the first visit that has one.
-    var WHATS_NEW_ID = 'card-themes';
+    var WHATS_NEW_ID = 'spaceinvaderone-themes';
     var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
       'August', 'September', 'October', 'November', 'December'];
     function showWhatsNew() {
@@ -6547,18 +7998,23 @@
       var m = /^(\d{4})\.(\d{2})\.(\d{2})/.exec(v || '');
       return m ? MONTHS[+m[2] - 1] + ' ' + (+m[3]) + ', ' + m[1] : '';
     }
+    // This release's announcement: one slide per new design, and the
+    // SpaceinvaderOne slide shows both of his themes side by side with a
+    // thank-you note. A slide with two cards picks the one "Use this theme"
+    // applies by its switch or a click on the card.
+    var WN_LEAD = 'Three new card themes: GitHub, and two made in tribute to SpaceinvaderOne. Have a look, and keep the one you like.';
+    var WN_SLIDES = [
+      { name: 'GitHub', keys: ['G'], labels: ['GitHub'] },
+      { name: 'SpaceinvaderOne', keys: ['S1', 'S2'], labels: ['SpaceinvaderOne', 'V2'],
+        note: 'Thanks, Ed. I broke my ankle playing sports and was stuck in bed for a few weeks when I discovered your YouTube channel back in 2015. I migrated my ESXi server over to Unraid and never looked back. Thank you for all the years of excellent videos and tutorials, and for being such a genuinely good guy.' }
+    ];
     function openWhatsNew(a, version) {
       if (document.querySelector('.asga-wn')) return;
-      // one stop per design; the medal designs carry a corner label choice
-      var themes = CT_STYLES.slice(1), at = 0, saved = ctSplit(savedTheme), corner = saved[1] || 'a';
-      for (var t = 0; t < themes.length; t++) if (themes[t][0] === saved[0]) at = t;
-      // the corner buttons pick a medal's corner; any other design keeps
-      // the status label place saved for it
-      var lbl0 = ctHasCorner(saved[0]) ? '' : saved[1];
-      var curKey = function () { var st = themes[at][0]; return ctJoin(st, ctHasCorner(st) ? corner : lbl0); };
-      // the stage holds one card per design (medals in both corners), so a
-      // design whose label is moved to a corner previews with its own label
-      var cardKey = function () { var st = themes[at][0]; return ctHasCorner(st) ? curKey() : st; };
+      var slides = WN_SLIDES, at = 0, saved = ctSplit(savedTheme);
+      // the status label place saved for the current design rides along
+      var lbl = ctHasCorner(saved[0]) ? '' : saved[1];
+      var picks = slides.map(function (sl, j) { var i = sl.keys.indexOf(saved[0]); if (i >= 0) at = j; return i < 0 ? 0 : i; });
+      var curKey = function () { return ctJoin(slides[at].keys[picks[at]], lbl); };
 
       var ov = document.createElement('div');
       ov.className = 'asga-modal-ov';
@@ -6600,27 +8056,19 @@
       body.className = 'asga-wn-body';
       var lead = document.createElement('p');
       lead.className = 'asga-wn-lead';
-      lead.textContent = 'App cards now come in ' + themes.length + ' themes. Have a look, and keep the one you like.';
+      lead.textContent = WN_LEAD;
       body.appendChild(lead);
       var name = document.createElement('div');
       name.className = 'asga-wn-name';
       name.setAttribute('aria-live', 'polite');
       body.appendChild(name);
-      // Corner label: shown for the medal designs, kept in the layout (only
-      // hidden) for the rest so the card below never moves
-      var cornerSw = document.createElement('div');
-      cornerSw.className = 'asga-wn-corner';
-      cornerSw.setAttribute('role', 'group');
-      cornerSw.setAttribute('aria-label', 'Corner label');
-      var cornerBtns = CT_CORNERS.map(function (c) {
-        var b = document.createElement('button');
-        b.type = 'button';
-        b.textContent = c[1];
-        b.addEventListener('click', function () { corner = c[0]; go(at); });
-        cornerSw.appendChild(b);
-        return b;
-      });
-      body.appendChild(cornerSw);
+      // which card of a two-card slide "Use this theme" applies; kept in the
+      // layout (only hidden) on one-card slides so nothing below moves
+      var pickSw = document.createElement('div');
+      pickSw.className = 'asga-wn-corner';
+      pickSw.setAttribute('role', 'group');
+      pickSw.setAttribute('aria-label', 'Theme');
+      body.appendChild(pickSw);
 
       var row = document.createElement('div');
       row.className = 'asga-wn-row';
@@ -6630,30 +8078,50 @@
       var next = document.createElement('button');
       next.type = 'button'; next.className = 'asga-wn-arrow'; next.textContent = '›';
       next.setAttribute('aria-label', 'Next theme');
-      // Every card is built up front and stacked in one grid cell, so the
-      // stage is the tallest card's height and nothing moves between themes.
-      // Each sits in a one-card grid of its own: a themed card lays out on
-      // its grid's subgrid and takes its accent from that grid.
+      // Every slide is built up front and stacked in one grid cell, so the
+      // stage is the tallest slide's size and nothing moves between them.
+      // Each card sits in a one-card grid of its own: a themed card lays out
+      // on its grid's subgrid and takes its colors from that grid.
       var stage = document.createElement('div');
       stage.className = 'asga-wn-stage';
-      stage.setAttribute('aria-hidden', 'true');
-      var cards = {};
-      CARD_THEMES.slice(1).forEach(function (th) {
-        var g = document.createElement('div');
-        g.className = 'asga-grid asga-grid-ct asga-wn-card';
-        ctMarkGrid(g);
-        g.appendChild(makeThemedTile(a, th[0]));
-        stage.appendChild(g);
-        cards[th[0]] = g;
+      var pages = slides.map(function (sl, j) {
+        var pg = document.createElement('div');
+        pg.className = 'asga-wn-page' + (sl.keys.length > 1 ? ' asga-wn-multi' : '') + (sl.keys.length > 2 ? ' asga-wn-n3' : '');
+        var grids = sl.keys.map(function (k, n) {
+          var g = document.createElement('div');
+          g.className = 'asga-grid asga-grid-ct asga-wn-card';
+          ctMarkGrid(g, k);
+          g.appendChild(makeThemedTile(a, k));
+          if (sl.keys.length > 1) {
+            g.title = 'Pick ' + sl.labels[n];
+            g.addEventListener('click', function (ev) { ev.preventDefault(); ev.stopPropagation(); picks[j] = n; go(at); }, true);
+          }
+          pg.appendChild(g);
+          return g;
+        });
+        stage.appendChild(pg);
+        return { el: pg, grids: grids };
       });
       row.appendChild(prev); row.appendChild(stage); row.appendChild(next);
       body.appendChild(row);
+      // Every slide's note is stacked in one cell, the way the pages are, so
+      // the modal is the same size on every slide and nothing jumps.
+      var note = document.createElement('div');
+      note.className = 'asga-wn-notes';
+      var noteEls = slides.map(function (sl) {
+        var p = document.createElement('p');
+        p.className = 'asga-wn-note';
+        p.textContent = sl.note || '';
+        note.appendChild(p);
+        return p;
+      });
+      body.appendChild(note);
       var dots = document.createElement('div');
       dots.className = 'asga-wn-dots';
-      var dotEls = themes.map(function (th, j) {
+      var dotEls = slides.map(function (sl, j) {
         var b = document.createElement('button');
         b.type = 'button';
-        b.setAttribute('aria-label', th[1]);
+        b.setAttribute('aria-label', sl.name);
         b.addEventListener('click', function () { go(j); });
         dots.appendChild(b);
         return b;
@@ -6685,17 +8153,33 @@
         useBtn.disabled = busy || inUse;
       }
       function go(j) {
-        at = (j + themes.length) % themes.length;
-        var k = cardKey();
-        Object.keys(cards).forEach(function (n) { cards[n].classList.toggle('asga-wn-on', n === k); });
-        cornerSw.classList.toggle('asga-wn-corner-off', !ctHasCorner(themes[at][0]));
-        cornerBtns.forEach(function (b, n) {
-          var on = CT_CORNERS[n][0] === corner;
+        // the slides run first to last, they do not wrap: the arrow with
+        // nowhere to go is hidden (kept in the layout so nothing shifts)
+        at = Math.max(0, Math.min(slides.length - 1, j));
+        prev.classList.toggle('asga-wn-arrow-off', at === 0);
+        next.classList.toggle('asga-wn-arrow-off', at === slides.length - 1);
+        prev.disabled = at === 0;
+        next.disabled = at === slides.length - 1;
+        var sl = slides[at];
+        pages.forEach(function (p, n) {
+          p.el.classList.toggle('asga-wn-on', n === at);
+          p.grids.forEach(function (g, m) { g.classList.toggle('asga-wn-pick', m === picks[n]); });
+        });
+        pickSw.textContent = '';
+        sl.labels.forEach(function (lb, n) {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.textContent = lb;
+          var on = n === picks[at];
           b.classList.toggle('asga-wn-corner-on', on);
           b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          b.addEventListener('click', function () { picks[at] = n; go(at); });
+          pickSw.appendChild(b);
         });
+        pickSw.classList.toggle('asga-wn-corner-off', sl.keys.length < 2);
+        noteEls.forEach(function (p, n) { p.classList.toggle('asga-wn-note-off', n !== at); });
         dotEls.forEach(function (b, n) { b.classList.toggle('asga-wn-dot-on', n === at); b.setAttribute('aria-current', n === at ? 'true' : 'false'); });
-        name.textContent = themes[at][1];
+        name.textContent = sl.name;
         paintUse();
       }
       prev.addEventListener('click', function () { go(at - 1); });
@@ -6703,7 +8187,8 @@
       // Saves the card theme alone (settings.php keeps every field it is not
       // sent), then repaints the grid in it, the way the settings Apply does.
       useBtn.addEventListener('click', function () {
-        var key = curKey();
+        var key = curKey(), st = ctSplit(key)[0];
+        if (/^S[123]$/.test(st)) ctSiNote();
         busy = true; paintUse();
         var params = new URLSearchParams();
         params.set('CARD_THEME', key);
@@ -6734,7 +8219,9 @@
       document.addEventListener('keydown', key, true);
       go(at);
       document.body.appendChild(ov);
-      ctFit(stage);
+      // each card is sized in its own grid, since App Name Size scales by
+      // the design's own name size and the designs differ
+      pages.forEach(function (p) { p.grids.forEach(function (g) { fitTitles(g); }); });
       try { okBtn.focus({ preventScroll: true }); } catch (e) { okBtn.focus(); }
     }
 
@@ -6765,8 +8252,14 @@
       // while the Installed set was still on the wire, and it stayed that way
       // until something else forced a render. The two requests still run side
       // by side; only the paint waits for the second of them.
-      var need = 2;
+      // The stored logo traces are a third answer: read back by the time
+      // the grid is drawn, every logo paints with its card. They are almost
+      // always in long before the other two; a slow store is given 400 ms.
+      var need = 3;
       var go = function () { if (--need > 0) return; firstPaint(); };
+      var neonIn = false, neonGo = function () { if (neonIn) return; neonIn = true; go(); };
+      ctNeonReady.then(neonGo);
+      setTimeout(neonGo, 400);
       loadViews(go);
       loadApps(go);
       function firstPaint() {
@@ -6774,8 +8267,11 @@
         // default this falls back to, and it must run before attachUI()/render()
         // paint the sort menu and the first page
         initSort();    // restore last sort (or the configured default after 20 min)
+        // attachUI() draws the grid when it builds the view; drawing it a
+        // second time straight after doubled the first paint's cost
+        var g0 = renderGen;
         attachUI();
-        render();
+        if (renderGen === g0) render();
         markReady();
         showWhatsNew();
         // CA fills its category menu (and un-dims the menu) only after its feed

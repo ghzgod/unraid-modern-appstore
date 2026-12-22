@@ -13,6 +13,29 @@
  */
 header('Content-Type: application/json');
 
+// An image reference the way Unraid's update-status file keys it: lowercase,
+// no docker.io prefix, no digest, a tag (":latest" when none is written), and
+// Docker Hub's official images under "library/". inject.js normalizes a card's
+// image the same way (imageRef) before looking it up.
+function gas_image_ref($r) {
+    $r = strtolower(trim($r));
+    $r = preg_replace('#^(index\.)?docker\.io/#', '', $r);
+    $r = preg_replace('#@.*$#', '', $r);
+    $slash = strrpos($r, '/');
+    if (strpos(substr($r, $slash === false ? 0 : $slash + 1), ':') === false) $r .= ':latest';
+    if (strpos($r, '/') === false) $r = 'library/' . $r;
+    return $r;
+}
+// The version attribute of a .plg, read from its <PLUGIN> tag or the ENTITY
+// it points at, the two ways plugin authors write it.
+function gas_plg_version($f) {
+    $x = @file_get_contents($f, false, null, 0, 8192);
+    if ($x === false || !preg_match('#<PLUGIN[^>]*\bversion="([^"]+)"#is', $x, $m)) return '';
+    $v = $m[1];
+    if (preg_match('#^&(\w+);$#', $v, $e) && preg_match('#<!ENTITY\s+' . $e[1] . '\s+"([^"]*)"#', $x, $ev)) $v = $ev[1];
+    return trim($v);
+}
+
 // pinned: CA's flash file, keyed "<image ref>&<SortName>"
 $file = '/boot/config/plugins/community.applications/pinned_appsV2.json';
 $pinned = [];
@@ -34,11 +57,26 @@ if (is_file($file)) {
 // last; that is the same last-wins the Installed set already lived with.
 $installed = [];
 $installedEdit = [];
+// Updates waiting, by exact image: Unraid's own update check writes
+// /var/lib/docker/unraid-update-status.json, keyed "<image>:<tag>" with
+// "status" "false" when the registry has a newer digest than the local one
+// (the Docker page's "update ready"). A card offers Update only when its own
+// image AND tag are one of these: of the ten Nextcloud listings in the feed,
+// only the one whose image is the container's gets it. Each key carries the
+// names of the containers to update (inject.js runs Unraid's update task).
+$dockerUpd = [];
+$status = @json_decode((string)@file_get_contents('/var/lib/docker/unraid-update-status.json'), true);
+if (!is_array($status)) $status = [];
 foreach (glob('/boot/config/plugins/dockerMan/templates-user/*.xml') ?: [] as $x) {
     $c = @file_get_contents($x);
     if ($c !== false && preg_match('#<Repository>([^<]+)</Repository>#', $c, $m)) {
-        $repo = strtolower(trim($m[1]));
-        if ($repo !== '') { $repo = explode(':', $repo)[0]; $installed[$repo] = true; $installedEdit[$repo] = $x; }
+        $full = strtolower(trim($m[1]));
+        if ($full !== '') {
+            $repo = explode(':', $full)[0]; $installed[$repo] = true; $installedEdit[$repo] = $x;
+            $ref = gas_image_ref($full);
+            if (isset($status[$ref]['status']) && $status[$ref]['status'] === 'false'
+                && preg_match('#<Name>([^<]+)</Name>#', $c, $nm)) $dockerUpd[$ref][] = trim($nm[1]);
+        }
     }
 }
 
@@ -60,10 +98,21 @@ foreach (glob('/boot/config/plugins/dockerMan/templates-user/*.xml') ?: [] as $x
 $plugins = [];
 $pluginsNorm = [];
 $pluginTitles = [];
+// Plugin updates waiting: Unraid's plugin check downloads each installed
+// plugin's newest .plg to /tmp/plugins, and its Plugins page offers an update
+// when that copy's version is newer than the installed one (by strcmp, as
+// the Plugins page compares them). Keyed by the punctuation-stripped name, the
+// value is the installed file's name for "plugin update <file>".
+$pluginUpd = [];
 foreach (glob('/var/log/plugins/*.plg') ?: [] as $p) {
     $b = strtolower(preg_replace('/\.plg$/i', '', basename($p)));
     if ($b === '') continue;
     $plugins[$b] = true;
+    $tmp = '/tmp/plugins/' . basename($p);
+    if (is_file($tmp)) {
+        $vi = gas_plg_version($p); $vt = gas_plg_version($tmp);
+        if ($vi !== '' && $vt !== '' && strcmp($vi, $vt) < 0) $pluginUpd[preg_replace('/[^a-z0-9]/', '', $b)] = basename($p);
+    }
     // Punctuation-stripped, for the few feed templates that spell a name with
     // different separators than the .plg does: unassigned.devices.plus.xml
     // against unassigned.devices-plus.plg. Kept as its own list rather than
@@ -91,4 +140,6 @@ echo json_encode([
     'plugins'       => array_keys($plugins),
     'pluginsNorm'   => array_keys($pluginsNorm),
     'pluginTitles'  => array_keys($pluginTitles),
+    'dockerUpd'     => (object)$dockerUpd,
+    'pluginUpd'     => (object)$pluginUpd,
 ]);

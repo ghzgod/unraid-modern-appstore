@@ -426,12 +426,114 @@ if ($pending && !$trendsOnly) {
 }
 $status['cdn_cached'] = count($cdnCache);
 
+// ---- plugins with no Project link -------------------------------------------
+// About half the plugins carry no Project URL, and CA rehosts every official
+// plugin's .plg on its CDN, so PluginURL is a CDN link too. The .plg itself
+// still names its home: its pluginURL (or a gitURL entity) is
+// raw.githubusercontent.com/<owner>/<repo>/<branch>/..., which CA's copy keeps
+// as <cdn token>/<owner>/<repo>/<branch>/.... Each .plg is read once and the
+// owner/repo it names is cached in plg_repos.json ('' when it names none). The
+// GitHub request the star scan makes anyway confirms the repo exists before a
+// card shows it.
+function plg_repo(string $text): ?array {
+    $ent = [];
+    if (preg_match_all('~<!ENTITY\s+(\w+)\s+"([^"]*)"~', $text, $m, PREG_SET_ORDER)) foreach ($m as $e) $ent[$e[1]] = $e[2];
+    $expand = function (string $v) use ($ent): string {
+        for ($i = 0; $i < 5; $i++) {
+            $n = preg_replace_callback('~&(\w+);~', function ($x) use ($ent) { return $ent[$x[1]] ?? $x[0]; }, $v);
+            if ($n === $v) break;
+            $v = $n;
+        }
+        return $v;
+    };
+    // only the plugin's own address, never a download from someone else's repo
+    $urls = [];
+    if (preg_match('~<PLUGIN\b[^>]*\bpluginURL="([^"]+)"~is', $text, $pm)) $urls[] = $expand($pm[1]);
+    foreach ($ent as $k => $v) if (preg_match('~^(plugin|git|repo)~i', $k)) $urls[] = $expand($v);
+    $pick = function (string $o, string $r): ?array {
+        $r = preg_replace('~\.git$~', '', $r);
+        if ($o === '' || $r === '' || in_array(strtolower($o), ['orgs', 'sponsors', 'topics', 'repos', 'api'], true)) return null;
+        return ['owner' => $o, 'repo' => $r, 'full' => strtolower("$o/$r")];
+    };
+    foreach ($urls as $u) {
+        if (preg_match('~(?:raw\.githubusercontent\.com|github\.com)/([\w.-]+)/([\w.-]+)~i', $u, $g) && ($d = $pick($g[1], $g[2]))) return $d;
+    }
+    foreach ($urls as $u) {
+        if (is_cdn_link($u) && preg_match('~^' . preg_quote(CDN_PREFIX, '~') . '[^/]+/([\w.-]+)/([\w.-]+)/[^/]+/~', $u, $g) && ($d = $pick($g[1], $g[2]))) return $d;
+    }
+    return null;
+}
+function fetch_texts(array $urls, int $concurrency): array {
+    $out = [];
+    $queue = array_values($urls);
+    $mh = curl_multi_init();
+    $active = [];
+    $spawn = function () use (&$queue, &$active, $mh) {
+        if (!$queue) return;
+        $url = array_shift($queue);
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 4, CURLOPT_TIMEOUT => 10,
+            CURLOPT_CONNECTTIMEOUT => 5, CURLOPT_USERAGENT => UA, CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_RANGE => '0-16383',   // the header and entities are at the top
+        ]);
+        curl_multi_add_handle($mh, $ch);
+        $active[(int)$ch] = $url;
+    };
+    for ($i = 0; $i < $concurrency; $i++) $spawn();
+    do {
+        curl_multi_exec($mh, $running);
+        curl_multi_select($mh, 0.5);
+        while ($info = curl_multi_info_read($mh)) {
+            $ch = $info['handle'];
+            $url = $active[(int)$ch] ?? null;
+            $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+            // a transport failure or server error is left uncached, to retry later
+            if ($url !== null && $code >= 200 && $code < 500) $out[$url] = $code < 300 ? (string)curl_multi_getcontent($ch) : '';
+            unset($active[(int)$ch]);
+            curl_multi_remove_handle($mh, $ch);
+            curl_close($ch);
+            $spawn();
+        }
+    } while ($running > 0 || $active || $queue);
+    curl_multi_close($mh);
+    return $out;
+}
+$plgPath  = $dataDir . '/plg_repos.json';
+$plgCache = @json_decode((string)@file_get_contents($plgPath), true);
+if (!is_array($plgCache)) $plgCache = [];
+$pendingPlg = [];
+foreach ($apps as $app) {
+    if (!is_array($app) || empty($app['Plugin']) || !app_wanted($app, $wantedPaths)) continue;
+    $u = (string)($app['PluginURL'] ?? '');
+    if ($u === '' || isset($plgCache[$u]) || derive_repo($app, $cdnCache)) continue;
+    $pendingPlg[$u] = $u;
+}
+if ($pendingPlg && !$trendsOnly) {
+    fwrite(STDERR, 'fetch_stars: reading ' . count($pendingPlg) . " plugin files for their repos...\n");
+    foreach (fetch_texts($pendingPlg, $concurrency) as $u => $text) {
+        $d = $text === '' ? null : plg_repo($text);
+        $plgCache[$u] = $d ? $d['owner'] . '/' . $d['repo'] : '';
+    }
+    @file_put_contents($plgPath, json_encode($plgCache, JSON_UNESCAPED_SLASHES));
+}
+$status['plg_repos'] = count(array_filter($plgCache));
+function plg_derived(array $app, array $plgCache): ?array {
+    if (empty($app['Plugin'])) return null;
+    $v = $plgCache[(string)($app['PluginURL'] ?? '')] ?? '';
+    if ($v === '' || strpos($v, '/') === false) return null;
+    [$o, $r] = explode('/', $v, 2);
+    return ['owner' => $o, 'repo' => $r, 'full' => strtolower($v)];
+}
+
 $repoMeta = [];      // full => ['owner','repo']
 $appRepoMap = [];    // app index => full
+$plgRepoIdx = [];    // app index => 1 when the repo came from its .plg
 $wantedRepos = $wantedPaths === null ? null : [];
 foreach ($apps as $idx => $app) {
     if (!is_array($app)) continue;
     $d = derive_repo($app, $cdnCache);
+    if (!$d && ($d = plg_derived($app, $plgCache))) $plgRepoIdx[$idx] = 1;
     if (!$d) continue;
     $repoMeta[$d['full']] = ['owner' => $d['owner'], 'repo' => $d['repo']];
     $appRepoMap[$idx] = $d['full'];
@@ -464,21 +566,32 @@ $db->exec('CREATE TABLE IF NOT EXISTS repos (
 foreach (['t1', 't7', 't30', 't365', 'created_at', 'y_base', 'y_cut', 'y_at'] as $tcol) {
     @$db->exec("ALTER TABLE repos ADD COLUMN $tcol INTEGER");
 }
+// The GitHub card's repo row: forks, open issues and the licence, all read off
+// the same repo response the star count comes from, so they cost no request.
+// lic is '' for a repo with no licence, so NULL only ever means "not read yet".
+foreach (['forks' => 'INTEGER', 'issues' => 'INTEGER', 'lic' => 'TEXT'] as $gcol => $gtype) {
+    @$db->exec("ALTER TABLE repos ADD COLUMN $gcol $gtype");
+}
 $db->exec('CREATE TABLE IF NOT EXISTS star_history (repo TEXT, ts INTEGER, stars INTEGER)');
 $db->exec('CREATE INDEX IF NOT EXISTS idx_hist ON star_history(repo, ts)');
 
 function db_get(SQLite3 $db, string $repo): ?array {
-    $s = $db->prepare('SELECT stars, etag, created_at FROM repos WHERE repo = :r');
+    $s = $db->prepare('SELECT stars, etag, created_at, forks FROM repos WHERE repo = :r');
     $s->bindValue(':r', $repo, SQLITE3_TEXT);
     return $s->execute()->fetchArray(SQLITE3_ASSOC) ?: null;
 }
 // created_at is COALESCEd rather than assigned: a 304 carries no body, so those
 // runs pass null and must not blank a value an earlier 200 already recorded.
-function db_upsert(SQLite3 $db, string $repo, string $owner, string $name, ?int $stars, ?string $etag, int $hs, int $ts, ?int $created = null): void {
-    $s = $db->prepare('INSERT INTO repos (repo, owner, name, stars, etag, http_status, fetched_at, created_at)
-        VALUES (:repo,:owner,:name,:stars,:etag,:hs,:ts,:cr)
+function db_upsert(SQLite3 $db, string $repo, string $owner, string $name, ?int $stars, ?string $etag, int $hs, int $ts, ?int $created = null, ?array $gh = null): void {
+    $s = $db->prepare('INSERT INTO repos (repo, owner, name, stars, etag, http_status, fetched_at, created_at, forks, issues, lic)
+        VALUES (:repo,:owner,:name,:stars,:etag,:hs,:ts,:cr,:fk,:oi,:li)
         ON CONFLICT(repo) DO UPDATE SET owner=:owner,name=:name,stars=:stars,etag=:etag,http_status=:hs,fetched_at=:ts,
-                                        created_at=COALESCE(:cr, created_at)');
+                                        created_at=COALESCE(:cr, created_at),
+                                        forks=COALESCE(:fk, forks), issues=COALESCE(:oi, issues), lic=COALESCE(:li, lic)');
+    $fk = $gh['fk'] ?? null; $oi = $gh['oi'] ?? null; $li = $gh['li'] ?? null;
+    $s->bindValue(':fk', $fk, $fk === null ? SQLITE3_NULL : SQLITE3_INTEGER);
+    $s->bindValue(':oi', $oi, $oi === null ? SQLITE3_NULL : SQLITE3_INTEGER);
+    $s->bindValue(':li', $li, $li === null ? SQLITE3_NULL : SQLITE3_TEXT);
     $s->bindValue(':repo', $repo, SQLITE3_TEXT); $s->bindValue(':owner', $owner, SQLITE3_TEXT);
     $s->bindValue(':name', $name, SQLITE3_TEXT);
     $s->bindValue(':stars', $stars, $stars === null ? SQLITE3_NULL : SQLITE3_INTEGER);
@@ -555,7 +668,9 @@ $makeHandle = function (string $full) use (&$repoMeta, &$inflight, &$hdr, $mh, $
     // Skip the ETag for repos whose created_at we don't have yet: a 304 has no
     // body to read it from, so an already-cached repo would never fill it in.
     // Costs one full response per repo, once, then ETags resume.
-    if (!empty($row['etag']) && !empty($row['created_at'])) $h[] = 'If-None-Match: ' . $row['etag'];
+    // Same for forks: repos recorded before the GitHub card existed have none,
+    // so each gets one full response to fill the repo row, then ETags resume.
+    if (!empty($row['etag']) && !empty($row['created_at']) && isset($row['forks'])) $h[] = 'If-None-Match: ' . $row['etag'];
     $id = spl_object_id($ch); $hdr[$id] = [];
     curl_setopt_array($ch, [
         CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $h,
@@ -590,7 +705,12 @@ do {
             $j = json_decode($body, true);
             $stars = (int)(($j['stargazers_count']) ?? 0);
             $created = isset($j['created_at']) ? (strtotime($j['created_at']) ?: null) : null;
-            db_upsert($db, $full, $m['owner'], $m['repo'], $stars, $heads['etag'] ?? ($row['etag'] ?? null), 200, time(), $created);
+            // GitHub's open_issues_count counts open pull requests too, so the
+            // card labels it Open rather than Issues.
+            $gh = ['fk' => (int)($j['forks_count'] ?? 0), 'oi' => (int)($j['open_issues_count'] ?? 0),
+                   'li' => (string)($j['license']['spdx_id'] ?? '')];
+            if ($gh['li'] === 'NOASSERTION') $gh['li'] = 'Other';
+            db_upsert($db, $full, $m['owner'], $m['repo'], $stars, $heads['etag'] ?? ($row['etag'] ?? null), 200, time(), $created, $gh);
             $starsByRepo[$full] = $stars; $fetchedNow[$full] = true; $status['ok']++;
         } elseif ($code === 304) {
             $stars = (int)($row['stars'] ?? 0);
@@ -679,6 +799,10 @@ function trend_window(SQLite3Stmt $baseQ, SQLite3Stmt $oldQ, string $repo, int $
 $createdAt = [];
 $cq = $db->query('SELECT repo, created_at FROM repos WHERE created_at IS NOT NULL');
 while ($r = $cq->fetchArray(SQLITE3_ASSOC)) $createdAt[$r['repo']] = (int)$r['created_at'];
+// forks, open issues and licence, for the GitHub card's repo row
+$ghRow = [];
+$gq = $db->query('SELECT repo, forks, issues, lic FROM repos WHERE forks IS NOT NULL');
+while ($r = $gq->fetchArray(SQLITE3_ASSOC)) $ghRow[$r['repo']] = [(int)$r['forks'], (int)$r['issues'], (string)$r['lic']];
 
 // ---- build outputs ---------------------------------------------------------
 $byId = $byName = $byRepo = $byPath = [];
@@ -730,13 +854,19 @@ foreach ($apps as $idx => $app) {
         'au' => display_author($app, $full),
         'ct' => $cat,
         'de' => $desc,
-        'pr' => $app['Project'] ?? '',
+        // a repo read off the .plg becomes the Project link once GitHub has
+        // answered for it (a star count), so a wrong guess never shows
+        'pr' => ($app['Project'] ?? '') !== '' ? $app['Project']
+              : ((isset($plgRepoIdx[$idx]) && $stars !== null) ? 'https://github.com/' . $repoMeta[$full]['owner'] . '/' . $repoMeta[$full]['repo'] : ''),
         'su' => $app['Support'] ?? '',
         'rp' => $full,
         's'  => $stars,
         'dl' => (int)($app['downloads'] ?? 0),
         'ca' => $created,   // repo creation, unix ts (lifetime growth-rate sort)
         't1' => $t1, 't7' => $t7, 't30' => $t30, 't365' => $t365,
+        'fk' => ($full !== null && isset($ghRow[$full])) ? $ghRow[$full][0] : null,
+        'oi' => ($full !== null && isset($ghRow[$full])) ? $ghRow[$full][1] : null,
+        'li' => ($full !== null && isset($ghRow[$full])) ? $ghRow[$full][2] : null,
     ];
 }
 
