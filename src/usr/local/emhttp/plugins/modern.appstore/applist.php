@@ -15,11 +15,13 @@
  *
  * Output: { "generated": <ts>, "feedReady": <bool>, "docker": {...}, "defaultSort": <string>,
  *           "cardsPerRow": <int>,
- *           "cardTheme": <string>,    one of classic|A1|B1a|B1b|B2a|B2b|C1|D1|E, the non-medal ones
+ *           "cardTheme": <string>,    one of classic|A1|B1a|B1b|B2a|B2b|C1|D1|E|G|S1|S2, the non-medal ones
  *                                     optionally ending a (shaded corner label) or b (corner tab) (default classic)
  *           "cardAccent": <string>,   "system" or a 6-digit lowercase hex without "#"
 *           "cardMotion": <bool>,     false when the card themes' hover effects are switched off
 *           "cardNames": <string>,    theme|author|upper|title|lower, how app names are cased
+*           "cardLogos": <string>,    theme|framed|plain, each theme's logo treatment, the real logo framed, or the logo as its author made it
+*           "titleSize": <string>,    md or a px size (12..36), how large app names are drawn (md = the design's own)
  *           "hideIncompatible": <bool>,
  *           "historyDays": <int>,
  *           "apps": [ { p,n,sn,ic,fa,xc,ct,s,dl,fs,fx,fk,lu,lk,ca,sx,rn,mi,t1,t7,t30,t365,rd,dt,td,tc,of,bt,pv,rm } ] }
@@ -689,6 +691,16 @@ foreach ($tmpl as $t) {
         't7'  => $mine['t7'] ?? null,
         't30' => $mine['t30'] ?? null,
         't365'=> $mine['t365'] ?? null,
+        // The GitHub card's repo row (forks, open issues and pull requests,
+        // licence), read off the same repo response as the stars.
+        'fk'  => $mine['fk'] ?? null,
+        'oi'  => $mine['oi'] ?? null,
+        'li'  => $mine['li'] ?? null,
+        // The plugin's own version string, and the oldest Unraid the template
+        // says it runs on. CA writes 6.0 into every template that names none
+        // (5,261 Docker apps), so that value says nothing and is left out.
+        'vr'  => !empty($t['Plugin']) ? (string)($t['pluginVersion'] ?? '') : '',
+        'mv'  => ($mv = trim((string)($t['MinVer'] ?? ''))) !== '' && $mv !== '6.0' ? $mv : '',
         // CA's own homepage ranking inputs, read straight out of its feed. rd is
         // the Spotlight Apps date, dt/td are the Top Trending Apps growth percent
         // and its change, and tc is how many weekly samples back them, the same
@@ -745,8 +757,8 @@ $body = json_encode(
     ['generated' => time(), 'count' => count($out), 'historyDays' => $historyDays,
      'feedReady' => $feedReady, 'docker' => docker_state(), 'defaultSort' => $defaultSort,
      'cardsPerRow' => $cardsPerRow,
-     'cardTheme' => $cardTheme, 'cardAccent' => $cardAccent, 'cardMotion' => $cardMotion, 'cardNames' => $cardNames,
-     'hideIncompatible' => $hideIncompatible, 'hideLanguages' => $hideLanguages,
+     'cardTheme' => $cardTheme, 'cardAccent' => $cardAccent, 'cardMotion' => $cardMotion, 'cardNames' => $cardNames, 'cardLogos' => gas_card_logos($cfg['CARD_LOGOS'] ?? (preg_match('/^S3/', $cfg['CARD_THEME'] ?? '') ? 'framed' : 'theme')), 'titleSize' => gas_title_size($cfg['TITLE_SIZE'] ?? 'md'),
+     'hideIncompatible' => $hideIncompatible, 'hideLanguages' => $hideLanguages, 'langMode' => gas_lang_mode($cfg['LANG_MODE'] ?? 'hide'), 'menuStyle' => gas_menu_style($cfg['MENU_STYLE'] ?? 'theme'),
      // when CA last synced its feed (the store's own check for new and updated
      // apps) and when the last star scan ran, for the toolbar's Updated stamp
      'feedAt' => (int)@filemtime("$caTmp/templates_new.json"),

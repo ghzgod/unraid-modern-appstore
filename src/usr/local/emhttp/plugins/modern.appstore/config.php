@@ -100,15 +100,25 @@ function gas_cards_per_row($v) {
 function gas_card_theme($v) {
     // A3 (trading card, text on art) was retired; a saved A3 shows as A1.
     if ($v === 'A3') return 'A1';
-    $valid = ['classic', 'A1', 'B1a', 'B1b', 'B2a', 'B2b', 'C1', 'D1', 'E'];
+    // SpaceinvaderOne V3 became V2 with its framed logos (CARD_LOGOS framed)
+    if (preg_match('/^S3([ab]?)$/', (string)$v, $m)) return 'S2' . $m[1];
+    $valid = ['classic', 'A1', 'B1a', 'B1b', 'B2a', 'B2b', 'C1', 'D1', 'E', 'G', 'S1', 'S2'];
     if (in_array($v, $valid, true)) return $v;
     // any other design with its status label moved to a shaded corner (a)
     // or a corner tab (b): classica, A1b, Ea...
-    return preg_match('/^(classic|A1|C1|D1|E)[ab]$/', (string)$v) ? $v : 'classic';
+    return preg_match('/^(classic|A1|C1|D1|E|G|S1|S2)[ab]$/', (string)$v) ? $v : 'classic';
 }
 
 // 'system' follows Unraid's own accent; otherwise a bare 6-digit hex (no #),
 // lowercased so the same colour never reads as two different settings.
+// The Theme Accent choices both settings surfaces offer, value => label, in
+// order. 'system' is each theme's own default and 'custom' opens the color
+// picker; the rest are saved as their hex, like a picked color.
+function gas_accent_presets() {
+    return ['system' => 'Theme default', 'ff8c2f' => 'Unraid orange', '3fdc3f' => 'SpaceinvaderOne green', '2de2e6' => 'Cyan', 'ff4fa3' => 'Pink',
+            'b5e61d' => 'Lime', 'ffd429' => 'Gold', '8b5cf6' => 'Purple', 'ff3b4e' => 'Red', 'custom' => 'Custom'];
+}
+
 function gas_card_accent($v) {
     $v = is_string($v) ? strtolower(trim($v)) : '';
     return preg_match('/^[0-9a-f]{6}$/', $v) ? $v : 'system';
@@ -120,8 +130,9 @@ function gas_card_accent($v) {
 // surface offers it.
 function gas_languages() {
     return [
-        // every language Unraid ships a language pack for, English aside,
-        // alphabetical by label
+        // English first (for Show only), then every language Unraid ships a
+        // language pack for, alphabetical by label
+        'en' => 'English',
         'ar' => 'Arabic',
         'bn' => 'Bengali',
         'ca' => 'Catalan',
@@ -158,7 +169,17 @@ function gas_hide_languages($v) {
     return implode(',', array_values(array_intersect(array_keys(gas_languages()), $codes)));
 }
 
-function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanDays, $defaultSort, $cardsPerRow = 5, $hideIncompatible = 'no', $cardTheme = 'classic', $cardAccent = 'system', $cardMotion = 'on', $cardNames = 'theme', $hideLanguages = '') {
+// The side menu either wears the card theme or keeps its plain look
+function gas_menu_style($v) {
+    return ($v === 'off') ? 'off' : 'theme';
+}
+
+// The language filter either hides the chosen languages or shows only them
+function gas_lang_mode($v) {
+    return ($v === 'only') ? 'only' : 'hide';
+}
+
+function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanDays, $defaultSort, $cardsPerRow = 5, $hideIncompatible = 'no', $cardTheme = 'classic', $cardAccent = 'system', $cardMotion = 'on', $cardNames = 'theme', $hideLanguages = '', $titleSize = 'md', $cardLogos = 'theme', $langMode = 'hide', $menuStyle = 'theme') {
     $token   = str_replace(["\"", "\n", "\r"], "", $token);
     $datadir = rtrim(str_replace(["\"", "\n", "\r"], "", $datadir), '/');
     $datadir = gas_data_dir(['DATA_DIR' => $datadir]);
@@ -173,7 +194,11 @@ function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanD
     $cardMotion = ($cardMotion === 'off') ? 'off' : 'on';
     $cardNames = gas_card_names($cardNames);
     $hideLanguages = gas_hide_languages($hideLanguages);
-    $out = "TOKEN=\"$token\"\nSERVICE=\"$service\"\nNOTIFICATIONS=\"$notifications\"\nDATA_DIR=\"$datadir\"\nSCAN_DAYS=\"$scanDays\"\nDEFAULT_SORT=\"$defaultSort\"\nCARDS_PER_ROW=\"$cardsPerRow\"\nHIDE_INCOMPATIBLE=\"$hideIncompatible\"\nCARD_THEME=\"$cardTheme\"\nCARD_ACCENT=\"$cardAccent\"\nCARD_MOTION=\"$cardMotion\"\nCARD_NAMES=\"$cardNames\"\nHIDE_LANGUAGES=\"$hideLanguages\"\n";
+    $titleSize = gas_title_size($titleSize);
+    $cardLogos = gas_card_logos($cardLogos);
+    $langMode = gas_lang_mode($langMode);
+    $menuStyle = gas_menu_style($menuStyle);
+    $out = "TOKEN=\"$token\"\nSERVICE=\"$service\"\nNOTIFICATIONS=\"$notifications\"\nDATA_DIR=\"$datadir\"\nSCAN_DAYS=\"$scanDays\"\nDEFAULT_SORT=\"$defaultSort\"\nCARDS_PER_ROW=\"$cardsPerRow\"\nHIDE_INCOMPATIBLE=\"$hideIncompatible\"\nCARD_THEME=\"$cardTheme\"\nCARD_ACCENT=\"$cardAccent\"\nCARD_MOTION=\"$cardMotion\"\nCARD_NAMES=\"$cardNames\"\nHIDE_LANGUAGES=\"$hideLanguages\"\nTITLE_SIZE=\"$titleSize\"\nCARD_LOGOS=\"$cardLogos\"\nLANG_MODE=\"$langMode\"\nMENU_STYLE=\"$menuStyle\"\n";
     file_put_contents($path, $out);
     @chmod($path, 0600);
     gas_data_ready($datadir);
@@ -183,6 +208,23 @@ function gas_write_cfg($path, $token, $service, $notifications, $datadir, $scanD
 // the author wrote them, or forced upper, title or lower case
 function gas_card_names($v) {
     return in_array($v, ['theme', 'author', 'upper', 'title', 'lower'], true) ? $v : 'theme';
+}
+
+// How app logos show on the card themes: each theme's own treatment (neon
+// tubes, round plates, frames) or the logo exactly as the author made it
+// (framed: the real logo on the SpaceinvaderOne themes, ringed in the accent)
+function gas_card_logos($v) {
+    return ($v === 'plain' || $v === 'framed') ? $v : 'theme';
+}
+
+// How large app names are drawn on every card design: 'md' keeps each
+// design's own size, a number is that size in px (inject.js CT_TSIZES)
+function gas_title_sizes() {
+    return ['12', '13', '14', '15', '16', '17', '18', '20', '22', '24', '26', '28', '30', '32', '36'];
+}
+function gas_title_size($v) {
+    $v = (string)$v;
+    return in_array($v, gas_title_sizes(), true) ? $v : 'md';
 }
 
 function gas_write_cron($path, $scanDays = '1') {
@@ -259,6 +301,11 @@ function gas_read_cfg($path) {
         'cardnames'     => gas_card_names($cfg['CARD_NAMES'] ?? 'theme'),
         // comma list of language codes whose apps the grid hides; empty = none
         'hidelanguages' => gas_hide_languages($cfg['HIDE_LANGUAGES'] ?? ''),
+        'langmode'      => gas_lang_mode($cfg['LANG_MODE'] ?? 'hide'),
+        'menustyle'     => gas_menu_style($cfg['MENU_STYLE'] ?? 'theme'),
+        'titlesize'     => gas_title_size($cfg['TITLE_SIZE'] ?? 'md'),
+        // a server left on the retired V3 theme keeps its framed logos
+        'cardlogos'     => gas_card_logos($cfg['CARD_LOGOS'] ?? (preg_match('/^S3/', $cfg['CARD_THEME'] ?? '') ? 'framed' : 'theme')),
     ];
 }
 

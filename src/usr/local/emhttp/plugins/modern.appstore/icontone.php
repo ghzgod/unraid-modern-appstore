@@ -93,6 +93,50 @@ function iconKnown(string $u, string $appsFile): bool {
  * for a URL the catalog names, which is the same restriction the POST below
  * works under.
  */
+/**
+ * GET ?px=<icon url> -> that icon's own bytes, from this server's address, for
+ * any image kind the browser can draw. The SpaceinvaderOne card redraws every
+ * logo as neon tubes, which means reading its pixels on a canvas, and a canvas
+ * fed from ca.unraid.net is tainted for the reason given under ?svg= below.
+ * Same rules as ?svg=: only a URL the catalog names, and only bytes that open
+ * as an image are ever served back.
+ */
+if (isset($_GET['px'])) {
+    $u = (string)$_GET['px'];
+    if (!iconKnown($u, $appsFile)) { http_response_code(404); exit; }
+    $ch = curl_init($u);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_FOLLOWLOCATION => true,
+        CURLOPT_MAXREDIRS      => 3,
+        CURLOPT_CONNECTTIMEOUT => 4,
+        CURLOPT_TIMEOUT        => 8,
+        CURLOPT_USERAGENT      => UA,
+    ]);
+    $body = curl_exec($ch);
+    $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+    curl_close($ch);
+    $body = (string)$body;
+    $type = '';
+    if (strncmp($body, "\x89PNG", 4) === 0) $type = 'image/png';
+    elseif (strncmp($body, "\xFF\xD8\xFF", 3) === 0) $type = 'image/jpeg';
+    elseif (strncmp($body, 'GIF8', 4) === 0) $type = 'image/gif';
+    elseif (strncmp($body, 'RIFF', 4) === 0 && substr($body, 8, 4) === 'WEBP') $type = 'image/webp';
+    elseif (strncmp($body, "\x00\x00\x01\x00", 4) === 0) $type = 'image/x-icon';
+    else {
+        $head = ltrim(substr($body, 0, 64), "\xEF\xBB\xBF \t\r\n");
+        if ($head !== '' && $head[0] === '<') $type = 'image/svg+xml';
+    }
+    if ($code !== 200 || $type === '' || strlen($body) > 4194304) { http_response_code(404); exit; }
+    header('Content-Type: ' . $type);
+    header('X-Content-Type-Options: nosniff');
+    // an SVG opened straight from this address runs no script
+    header("Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; sandbox");
+    header('Cache-Control: public, max-age=604800');
+    echo $body;
+    exit;
+}
+
 if (isset($_GET['svg'])) {
     $u = (string)$_GET['svg'];
     if (!iconKnown($u, $appsFile)) { http_response_code(404); exit; }

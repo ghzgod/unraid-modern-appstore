@@ -110,7 +110,20 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
-- The two filter settings are now labelled Incompatible Apps Filter and
+- New card themes: GitHub, SpaceinvaderOne and SpaceinvaderOne V2.
+- New App Logos setting: Theme logo, Theme logo V2 or Default logo.
+- Theme Accent, with ready-made colors.
+- New App Name Size setting.
+- Update button for apps with a newer version.
+- Logos load faster and stay cached between visits.
+- The side menu matches the card theme.
+- Language Filter can show only chosen languages.
+- GitHub stars and links for official plugins.
+- Smaller, tidier status labels on every card theme.
+- Categories show right away, even while the app feed refreshes.
+- Sharper SpaceinvaderOne neon logos, with readable lettering.
+##2026.12.19b
+- The two filter settings are now labeled Incompatible Apps Filter and
   Language Filter, and every setting label is in title case.
 - The Trending tag is electric lime with dark text instead of crimson.
 - Medal citation and Game cartridge cards use a slightly smaller app name,
@@ -142,7 +155,7 @@ cat <<XMLHEAD
   long you were gone and to your schedule.
 
 ##2026.12.07
-- The Apps page shows a loading box in the centre while the catalog loads,
+- The Apps page shows a loading box in the center while the catalog loads,
   instead of a blank page. It says which step it is on and closes the moment
   the grid appears.
 - Apps published since your last visit now show up on the same visit. When
@@ -160,7 +173,7 @@ cat <<XMLHEAD
   catalog. Background date and download lookups are limited to three at a
   time, are dropped once their page is gone, and pause while a drawer loads.
 - A drawer that does fail to load shows its message, Retry and Close in the
-  centre of the panel, styled to match the drawer.
+  center of the panel, styled to match the drawer.
 
 ##2026.11.24
 - Refreshing the Apps page no longer waits behind Community Applications'
@@ -229,14 +242,14 @@ cat <<XMLHEAD
   description printed indented halfway down and spread over acres of nothing. Indentation goes, a paragraph break is one
   blank line, and a list of bullets closes up instead of putting a blank line
   between every item.
-- Every card's strip wears its icon's colour, whatever order the pictures
-  arrive in. The colour was applied from inside the icon's load handler, which
+- Every card's strip wears its icon's color, whatever order the pictures
+  arrive in. The color was applied from inside the icon's load handler, which
   an already-cached icon fires before the card exists and a lazily-loaded one
   below the fold does not fire at all, so the top of the grid went grey on a
   second visit and the bottom stayed grey until it was scrolled to.
-- The artwork inside an icon is measured and centred, so two icons that differ
+- The artwork inside an icon is measured and centered, so two icons that differ
   only in the margin their author baked in land on the card at the same size.
-  SVGs, which cannot be rasterised on the server, are measured in the browser
+  SVGs, which cannot be rasterized on the server, are measured in the browser
   and the answer is cached with the rest.
 - An app already installed shows a grey Installed button that does nothing,
   in place of Install. CA's own check compares the feed's redirector URL with
@@ -319,7 +332,7 @@ cat <<XMLHEAD
   glyph, in their short form (8d, 3w, 5mo, 2y; the tooltip keeps the full
   date), and the description takes the row they left: three lines rather than
   two, with sentences folded in until the blurb fills them.
-- Each fact in the strip has its own colour: amber stars, teal downloads, a
+- Each fact in the strip has its own color: amber stars, teal downloads, a
   violet clock for the last update and a rose calendar for the added date.
 - The maintainer's standing follows their name: how many templates they
   publish and the GitHub stars across them, as "(64 apps · 292k stars)", summed
@@ -328,7 +341,7 @@ cat <<XMLHEAD
   Unraid flags, instead of a red sentence in the description. A new setting,
   Hide incompatible apps (default No), drops those templates from every list
   except Installed Apps.
-- Strip colours no longer go grey for good after one bad batch: a failed icon
+- Strip colors no longer go grey for good after one bad batch: a failed icon
   read is held for the page load only, never written to the browser or the
   server cache, so the icon is asked about again next time.
 
@@ -341,10 +354,10 @@ cat <<XMLHEAD
 
 ##2026.09.02a
 - The app card is redesigned. A strip across the top of every card is tinted in
-  that app's own icon colour, read off the icon on the server: the strongest
+  that app's own icon color, read off the icon on the server: the strongest
   hue by chroma, so a gold compass on a navy plate gives gold, an outline mark
-  gives its outline, and an SVG icon gives the colour its shapes are filled
-  with. A greyscale icon gets a neutral strip rather than borrowing a colour.
+  gives its outline, and an SVG icon gives the color its shapes are filled
+  with. A greyscale icon gets a neutral strip rather than borrowing a color.
   The strip fades to the right and downward so the icon, which sits on its
   bottom edge on an opaque plate, and the kind glyph in its corner never fight
   it.
@@ -367,7 +380,7 @@ cat <<XMLHEAD
   when they fit and on the line under it when they do not, with the buttons
   right-aligned at their usual 8px. Below 960 the search box takes the whole
   row and the toggle leads a line of its own with the buttons on the right.
-- The icon colour cache moved to a new file and a new browser key, so the
+- The icon color cache moved to a new file and a new browser key, so the
   first load after updating asks the server for every icon again.
 
 ##2026.09.02
@@ -395,11 +408,11 @@ cat <<XMLHEAD
   keywords as well as names.
 - The category line under an app's name sat crooked at some browser zoom levels
   and straight at others. Its two halves were separate boxes, and a flex row
-  centres each box on its own centre rather than aligning their baselines, so
+  centers each box on its own center rather than aligning their baselines, so
   the two rounded to device pixels independently and drifted apart at 100 per
   cent while landing true at 90. They are one run of text now, which shares a
   baseline by definition.
-- Seven of the card's icons were not centred inside their own artwork, so a tag
+- Seven of the card's icons were not centered inside their own artwork, so a tag
   or a shield sat half a pixel high and the download arrow sat half a pixel low
   against the text beside them. Each is corrected at the source. The tag beside
   a category and the person mark beside a maintainer are also cropped to their
@@ -409,7 +422,7 @@ cat <<XMLHEAD
   list below that, so the list grows downward as a maintainer publishes more
   instead of leaving a band of empty drawer between the two. Its heading spacing
   is even now as well.
-- The Favourite button reads Favorite, and no longer grows two pixels wider than
+- The Favorite button uses the US spelling, and no longer grows two pixels wider than
   the button beside it when it is switched on.
 - The update indicator's slot in the toolbar closes up when there is no update,
   rather than leaving a gap where the icon would have been.
@@ -540,7 +553,7 @@ cat <<XMLHEAD
   list came up as a light system menu on every theme. The list is the plugin's
   own now: the field is sized to its longest entry, the list opens at exactly
   that width and left edge, and the sort you are on is named in the accent
-  colour rather than marked with a tick that pushed its label out of line.
+  color rather than marked with a tick that pushed its label out of line.
 - A "Recently Updated" sort, ordering the grid by when each app was last
   updated. Apps the feed carries no update date for sort last.
 - The toolbar row shares the grid's width: the search box starts on the first
@@ -659,7 +672,7 @@ cat <<XMLHEAD
   box sitting twelve pixels inside it. The heading's own two pixel indent is
   gone with it.
 - The search box, the magnifier, the Modern view toggle and the Sort By controls
-  share one centre line, and the row wraps instead of running off the right edge
+  share one center line, and the row wraps instead of running off the right edge
   on a phone. The band also stops reserving the menu's 195px on the widths where
   Community Applications does not draw a menu.
 
@@ -749,9 +762,9 @@ cat <<XMLHEAD
   re-downloaded the feed. The modern grid loaded first, found nothing, printed
   "No apps to show" and stayed that way until a manual reload, which is why the
   store looked empty in modern view but full with modern view switched off. It
-  now recognises a catalog that has not been published yet, says so, and fills in
+  now recognizes a catalog that has not been published yet, says so, and fills in
   by itself the moment CA writes it.
-- The modern view now mirrors CA's behaviour when Docker is not running. CA never
+- The modern view now mirrors CA's behavior when Docker is not running. CA never
   empties the store in that state: it lists every app, keeps plugins fully
   installable, and blocks only Docker installs. The grid now does the same, with
   CA's own reason (Docker service not enabled, Docker failed to start, or array
@@ -834,8 +847,8 @@ cat <<XMLHEAD
 - Fix: the Details table text had no breathing room and Unraid's global table
   background painted a lighter slab behind it, so the values looked clipped at
   the card edge.
-- Fix: the drawer's X close glyph is centred in its circle (the shared button
-  gap was pushing it off centre).
+- Fix: the drawer's X close glyph is centered in its circle (the shared button
+  gap was pushing it off center).
 - Info drawer redesigned. The app header, description, Details and Maintainer
   now read as one modern card layout instead of stock CA styling:
   - CLOSE is a round X in a slim bar that stays pinned to the top while the
@@ -843,11 +856,11 @@ cat <<XMLHEAD
   - Details labels are legible (they were near-invisible dark grey), values are
     right-aligned, and long repository names no longer get clipped.
   - Details and Maintainer sit side by side in cards, and stack on a phone.
-  - The Maintainer's All Apps / Profile / Favourite buttons match the rest of
+  - The Maintainer's All Apps / Profile / Favorite buttons match the rest of
     the drawer instead of being stock white App Store pills.
   - Section headings, screenshots, spotlight, moderator notes and the change log
     all follow the same type scale and card treatment.
-  - Colours now derive from the active Unraid theme, so the drawer is readable on
+  - Colors now derive from the active Unraid theme, so the drawer is readable on
     the white themes too.
 - Fix: the drawer CLOSE button text is now light (was black on dark, invisible
   until hovered).
@@ -856,7 +869,7 @@ cat <<XMLHEAD
 - Info drawer: removed the blank space at the top and moved CLOSE up in line with
   the app title.
 - Fix: the Info-drawer description text was black on the dark card (unreadable);
-  CA set it via a more specific rule, now forced to a light colour.
+  CA set it via a more specific rule, now forced to a light color.
 - Fix: preview screenshots now open in a built-in lightbox. CA's own gallery closed
   the whole Info drawer when a preview opened and re-opened it on close, which
   flashed the drawer blank and could show two images overlaid. The drawer now stays
@@ -880,21 +893,21 @@ cat <<XMLHEAD
   because CA's own Pinned/Installed views are broken in its 2026.07 rewrite (they
   showed the home screen). Pin/Unpin works from the tiles and the drawer alike.
 - Home and category browsing stay in the modern grid; only Previous Apps, Action
-  Centre and Repositories still hand off to CA for now.
+  Center and Repositories still hand off to CA for now.
 - Fix: the leaked CA category label next to the toolbar is hidden; each view shows
   a proper bold title (All Apps / Pinned Apps / Installed Apps) with its count.
 - Fix: Pin App writes CA's real key (image ref + SortName) so pins actually appear.
 - Modern Info drawer: the slide-in app drawer is restyled to match the grid
   (rounded icon, orange Install, pill buttons, carded description, orange section
   titles). Turning the modern view off restores CA's stock drawer.
-- Fix: CA's own views (Pinned Apps, Installed Apps, Previous Apps, Action Centre,
+- Fix: CA's own views (Pinned Apps, Installed Apps, Previous Apps, Action Center,
   Repositories) now display CA's native list instead of being hidden behind our
   grid. Selecting All Apps, a category or searching returns to the modern grid.
 - Fix: the Pin App button now pins with CA's real key (image ref + SortName), so
   pinned apps show up under Pinned Apps exactly like CA's own drawer button.
 - Tiles: stars and Docker-pull count now sit inline in the top-right corner; a
   Pin App button was added (pins via CA's own pinApp, same as the Info drawer);
-  the toggle is labelled "Modern view".
+  the toggle is labeled "Modern view".
 - Icons: apps whose template ships no icon now fall back to the GitHub owner's
   avatar instead of a blank question mark.
 - Downloads: the count is Docker image pulls (what CA reports). Apps built on an
@@ -903,7 +916,7 @@ cat <<XMLHEAD
   the count. Language packs are excluded from the grid.
 - The stock CA sort row and Results-Per-Page button are hidden while the modern
   view is on (our grid has its own), and restored when it is off.
-- Accent colour matches the Unraid logo orange.
+- Accent color matches the Unraid logo orange.
 - Rearchitected the GitHub view. Community Applications' 2026.07 rewrite broke its
   own client-side sort (any sort collapsed the list to ~36 apps). The addon now
   renders its own grid over the full catalog: reliable sorting by name, Unraid
@@ -916,7 +929,7 @@ cat <<XMLHEAD
 - Trending is limited to day/week/month (accurate star-history deltas) and each
   trending view lists only apps that actually moved, instead of the whole catalog.
   The unreliable "this year" window was removed until a year of history exists.
-- Accent colour matches the Unraid logo orange.
+- Accent color matches the Unraid logo orange.
 - Fix: "Newest to the App Store" and "Unraid Downloads" intermittently fell back
   to alphabetical order. They relied on CA's native sort, which does not re-apply
   after CA rebuilds the list A-Z on a results-per-page change. Every sort now runs
@@ -974,7 +987,7 @@ cat <<XMLHEAD
 </CHANGES>
 
 <!-- The plg format has no dependency attribute of its own. The only
-     declarative gate the installer honours is min=/max= on the PLUGIN
+     declarative gate the installer honors is min=/max= on the PLUGIN
      element above, and that compares against the Unraid OS version, never
      against another plugin, so a dependency on Community Applications has
      to be enforced imperatively, in a Run script, the same way
