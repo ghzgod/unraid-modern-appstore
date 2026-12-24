@@ -27,6 +27,7 @@
     var PREFIX = '/plugins/modern.appstore/';
 
     var APPS = [];
+    var topStars = 0, topPulls = 0; // the feed's highest counts: App Facts' full bar
     var view = { sort: 'new', q: '', cat: '', catLabel: 'All Apps', special: '', page: 1, perPage: 96 };
     // the configured opening sort, overwritten once applist.php answers with the
     // server's real value; 'new' is only what's used before that response lands
@@ -482,7 +483,7 @@
     try { toneMap = JSON.parse(localStorage.getItem(TONE_KEY) || '{}') || {}; } catch (e) { toneMap = {}; }
     // Entries stamped -1 by an older build are a stale failure, not a fact
     // about the icon, so they are dropped and the icon is asked about again.
-    Object.keys(toneMap).forEach(function (u) { if (toneMap[u] === -1) delete toneMap[u]; });
+    Object.keys(toneMap).forEach(function (u) { if (toneFailed(toneMap[u])) delete toneMap[u]; });
     // the catalog runs to four and a half thousand icons and localStorage to a
     // few megabytes, so the map starts over rather than growing without end
     if (Object.keys(toneMap).length > 2500) toneMap = {};
@@ -670,13 +671,33 @@
       if (!toneTimer) toneTimer = setTimeout(flushTone, 200);
     }
     // A -1 answer means the server could not fetch or read the icon just
-    // then. It is kept for this page load so the tile is not asked about on
-    // every render, and never written to storage: one bad batch used to gray
-    // every strip in it for good in that browser.
+    // then. It is held so the tile is not asked about on every render, asked
+    // again after 5 and then 20 seconds (retryTone), and never written to
+    // storage: one bad batch used to gray every strip in it for good.
     function keepableTones() {
       var out = {};
       Object.keys(toneMap).forEach(function (u) { if (toneMap[u] !== -1) out[u] = toneMap[u]; });
       return out;
+    }
+    // icontone.php answers a failed icon with a record of its own, [-1, '', ...],
+    // and leaves out a URL the catalog does not name. Read as a real answer,
+    // the first was stored and kept that card gray across reloads.
+    function toneFailed(rec) {
+      return rec === undefined || rec === null || rec === -1 || (Array.isArray(rec) && rec[0] === -1 && !rec[1]);
+    }
+    var toneTries = {};
+    function retryTone(urls) {
+      [5000, 20000].forEach(function (wait, i) {
+        var again = urls.filter(function (u) { return toneMap[u] === -1 && (toneTries[u] || 0) === i; });
+        if (!again.length) return;
+        again.forEach(function (u) { toneTries[u] = i + 1; });
+        setTimeout(function () {
+          var ask = {};
+          again.forEach(function (u) { if (toneMap[u] === -1) { delete toneMap[u]; ask[u] = 1; } });
+          var live = document.querySelectorAll('.asga-tile img');
+          for (var k = 0; k < live.length; k++) if (ask[live[k].currentSrc || live[k].src]) queueTone(live[k]);
+        }, wait);
+      });
     }
     function flushTone() {
       toneTimer = null;
@@ -694,7 +715,7 @@
         body: csrfBody(toneParams)
       }).then(function (j) {
           batch.forEach(function (u) {
-            var lum = (j && j[u] !== undefined) ? j[u] : -1;
+            var lum = (j && !toneFailed(j[u])) ? j[u] : -1;
             toneMap[u] = lum;
             (tonePending[u] || []).forEach(function (im) { paintTone(im, lum); });
             delete tonePending[u];
@@ -705,12 +726,14 @@
           // The -1 answers stay in toneMap for this page load only and are
           // left out of what goes to storage.
           try { localStorage.setItem(TONE_KEY, JSON.stringify(keepableTones())); } catch (e) {}
+          retryTone(batch);
           if (Object.keys(tonePending).length && !toneTimer) toneTimer = setTimeout(flushTone, 200);
         })
         .catch(function () {
-          // the endpoint is missing or the server refused; the queue is dropped
+          // the endpoint is missing or the server refused; the queue is held
           // rather than asked again on every render
           batch.forEach(function (u) { toneMap[u] = -1; delete tonePending[u]; });
+          retryTone(batch);
         });
     }
 
@@ -743,6 +766,8 @@
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           APPS = dedupe((j && j.apps) || []);
+          topStars = topPulls = 0;
+          APPS.forEach(function (a) { topStars = Math.max(topStars, a.s || 0); topPulls = Math.max(topPulls, a.dl || 0); });
           REP = null;
           if (j && j.historyDays != null) historyDays = j.historyDays;
           relabelYearSorts();
@@ -2697,7 +2722,7 @@
       cancelBtn.textContent = opts.cancel || 'Cancel';
       var okBtn = document.createElement('button');
       okBtn.type = 'button';
-      okBtn.className = 'asga-modal-btn asga-modal-ok';
+      okBtn.className = 'asga-modal-btn asga-modal-ok' + (opts.okClass ? ' ' + opts.okClass : '');
       okBtn.textContent = onOk ? (opts.ok || 'OK') : 'OK';
       if (onOk) actions.appendChild(cancelBtn);
       actions.appendChild(okBtn);
@@ -3181,23 +3206,91 @@
     }
     function ctAccentOr(v) { return ctHexOr(v) || 'system'; }
     function ctLum(v) { return .299 * v[0] + .587 * v[1] + .114 * v[2]; }
-    // The accent the cards wear, and the ink that reads on it
-    function ctAccentVals() {
-      if (cardAccent === 'system') return ['var(--brand-orange, #ff8c2f)', '#1d1b1b'];
-      var v = [parseInt(cardAccent.slice(0, 2), 16), parseInt(cardAccent.slice(2, 4), 16), parseInt(cardAccent.slice(4, 6), 16)];
-      // the ink with the higher WCAG contrast on the accent: white on pink or
-      // red read at about 3:1, the dark ink at about 5:1
-      var rl = function (c) { c = c.map(function (x) { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
-      var L = rl(v), dark = rl([29, 27, 27]);
-      return ['#' + cardAccent, (L + .05) / (dark + .05) >= 1.05 / (L + .05) ? '#1d1b1b' : '#fff'];
+    // white or the dark ink, whichever has the higher WCAG contrast on a color
+    function ctRgb(c) {
+      var m = /^#(..)(..)(..)$/.exec(c);
+      return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : (/(\d+)\D+(\d+)\D+(\d+)/.exec(c) || [0, 0, 0, 0]).slice(1, 4).map(Number);
+    }
+    function ctWcag(a, b) {
+      var rl = function (v) { v = v.map(function (x) { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      var x = rl(a), y = rl(b);
+      return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
+    }
+    function ctInk(c) {
+      var v = ctRgb(c), d = ctWcag(v, [29, 27, 27]), w = ctWcag(v, [255, 255, 255]);
+      // a middle tone like purple passes with neither; pure black does
+      return Math.max(d, w) < 4.5 ? '#000' : d >= w ? '#1d1b1b' : '#fff';
+    }
+    // a color mixed toward white (or black) just until it reads as text on bg
+    function ctTone(c, bg, to) {
+      var v = ctRgb(c), o = v;
+      for (var k = .06; ctWcag(o, bg) < 4.7 && k <= 1; k += .06) o = v.map(function (x) { return Math.round(x + (to - x) * k); });
+      return 'rgb(' + o.join(',') + ')';
+    }
+    // a fill so close to a gray surface that a button drawn in it loses its shape
+    function ctFaint(c, g) { return ctWcag(ctRgb(c), [g, g, g]) < 1.6; }
+    // a color's hue in degrees, or -1 for a gray, which matches nothing
+    function ctHue(c) {
+      var v = ctRgb(c), mx = Math.max.apply(null, v), d = mx - Math.min.apply(null, v);
+      if (d < 30) return -1;
+      var h = mx === v[0] ? (v[1] - v[2]) / d : mx === v[1] ? (v[2] - v[0]) / d + 2 : (v[0] - v[1]) / d + 4;
+      return (h * 60 + 360) % 360;
+    }
+    // The accent the cards wear, and the ink that reads on it. Theme default is
+    // the design's own: GitHub's green, the SpaceinvaderOne neon, and Unraid's
+    // orange on the rest.
+    var CT_GH_GREEN = '#238636';
+    function ctAccentVals(theme) {
+      var fam = CT_MENU_FAM[ctSplit(theme || cardTheme)[0]];
+      if (cardAccent !== 'system') return ['#' + cardAccent, ctInk('#' + cardAccent)];
+      if (fam === 'gh') return [CT_GH_GREEN, '#fff'];
+      if (fam === 'neon') { var n = ctNeonPair(theme)[0]; return [n, ctInk(n)]; }
+      return ['var(--brand-orange, #ff8c2f)', '#1d1b1b'];
+    }
+    // What each color says, the same on buttons and status labels:
+    //   accent            Install, New
+    //   green outline     Installed, Edit
+    //   update color      Update, Updated
+    //   lime, violet      Trending, Rising
+    // A state whose hue lands within 47 degrees of the accent takes its spare,
+    // so Update never looks like Install and no label looks like New.
+    // Each is [color, spare]; the update color also has a brighter tone for
+    // text and neon on a dark surface.
+    var CT_STATES = { upd: ['#1f6feb', '#f2a93b'], updT: ['#58a6ff', '#ffb84d'], hot: ['#b5e61d', '#ff6fb5'], rise: ['#7c4dff', '#0f766e'] };
+    function ctMarkStates(el, theme) {
+      var acc = ctAccentVals(theme)[0], ah = ctHue(/^var/.test(acc) ? '#ff8c2f' : acc);
+      var near = function (c) { var h = ctHue(c), d = Math.abs(h - ah); return ah >= 0 && Math.min(d, 360 - d) < 47; };
+      var pick = function (k) { return CT_STATES[k][near(CT_STATES[k][0]) ? 1 : 0]; };
+      var upd = pick('upd');
+      el.style.setProperty('--asga-st-upd', upd);
+      el.style.setProperty('--asga-st-upd-ink', ctInk(upd));
+      el.style.setProperty('--asga-st-upd-t', CT_STATES.updT[upd === CT_STATES.upd[0] ? 0 : 1]);
+      el.style.setProperty('--asga-st-hot', pick('hot'));
+      el.style.setProperty('--asga-st-rise', pick('rise'));
+      // the same three as text on their own tint on a light page
+      [['upd', upd], ['hot', pick('hot')], ['rise', pick('rise')]].forEach(function (s) {
+        el.style.setProperty('--asga-st-' + s[0] + '-d', ctTone(s[1], ctRgb(s[1]).map(function (x) { return x * .16 + 245 * .84; }), 0));
+      });
+      // the neon cards draw Install as an outline too, so on a green neon
+      // Installed goes plain
+      if (CT_MENU_FAM[ctSplit(theme || cardTheme)[0]] === 'neon' && near('#5cbf73')) el.style.setProperty('--asga-st-in', '#c9d1d9');
+      else el.style.removeProperty('--asga-st-in');
     }
     function ctMarkGrid(grid, theme) {
       if (!grid) return;
       grid.classList.toggle('asga-grid-ct', ctSplit(cardTheme)[0] !== 'classic');
       grid.classList.toggle('asga-tint', cardAccent !== 'system');
-      var v = ctAccentVals();
+      var v = ctAccentVals(theme);
+      ctMarkStates(grid, theme);
       grid.style.setProperty('--asga-card-accent', v[0]);
       grid.style.setProperty('--asga-card-accent-ink', v[1]);
+      // the accent as text on its own faint tint, for the dark and light pages
+      var ac = /^var/.test(v[0]) ? '#ff8c2f' : v[0], mix = function (g) { return ctRgb(ac).map(function (x) { return x * .16 + g * .84; }); };
+      grid.style.setProperty('--asga-card-accent-t', ctTone(ac, mix(38), 255));
+      grid.style.setProperty('--asga-card-accent-d', ctTone(ac, mix(245), 0));
+      // Install keeps an edge where the accent would vanish into the card
+      grid.classList.toggle('asga-faint-k', ctFaint(ac, 38));
+      grid.classList.toggle('asga-faint-l', ctFaint(ac, 232));
       var nn = ctNeonPair(theme);
       grid.style.setProperty('--ct-neon', nn[0]);
       grid.style.setProperty('--ct-neon2', nn[1]);
@@ -3208,7 +3301,9 @@
     // own side nav does, and the other themes tint it in the card accent.
     // which side menu and header dress each card theme takes (inject.css)
     var CT_MENU_FAM = { classic: 'classic', A1: 'tc', B1: 'medal', B2: 'medal', C1: 'poster', D1: 'cart', E: 'facts', G: 'gh', S1: 'neon', S2: 'neon' };
-    var CT_MENU_ACC = { gh: '#4493f8' };
+    // GitHub's green as it prints text and outlines on its dark canvas; its
+    // buttons keep the darker CT_GH_GREEN
+    var CT_GH_TEXT = '#3fb950';
     function ctMarkMenu() {
       var b = document.body, base = ctSplit(cardTheme)[0];
       // the header's controls (search, sort, toggle, settings) always follow
@@ -3219,12 +3314,27 @@
       else { b.removeAttribute('data-asga-chrome'); b.removeAttribute('data-asga-menu-t'); }
       if (fam) b.setAttribute('data-asga-menu', fam); else b.removeAttribute('data-asga-menu');
       var av = ctAccentVals();
-      // a picked accent is used as is; Theme default is the color the cards
-      // themselves mark with: the neon, GitHub's link blue, and Unraid's
-      // accent (the medals' corner, the poster's banner) on the rest
-      var acc = cf === 'neon' ? ctNeonPair(cardTheme)[0] : (cardAccent === 'system' && CT_MENU_ACC[cf]) || av[0];
+      // the same accent the cards wear, so the toolbar, the side menu, the
+      // drawers and the dialogs always agree with the Install button
+      var acc = cf === 'neon' ? ctNeonPair(cardTheme)[0] : av[0], ink = cf === 'neon' ? ctInk(acc) : av[1], raw = /^var/.test(acc) ? '#ff8c2f' : acc;
       b.style.setProperty('--asga-menu-acc', acc);
-      b.style.setProperty('--asga-menu-ink', av[1]);
+      b.style.setProperty('--asga-menu-ink', ink);
+      b.style.setProperty('--asga-ui', acc);
+      b.style.setProperty('--asga-ui-ink', ink);
+      // The accent fills buttons and switches as picked. As text or an outline
+      // it is toned until it reads on what is behind it: -tk on dark, -td on
+      // light, -tc on the cartridge's plastic. -ek and -ed edge a filled
+      // button, toned only when the fill would vanish into the page.
+      var onto = function (g) { return ctRgb(raw).map(function (x) { return x * .2 + g * .8; }); };
+      var tk = cf === 'gh' && cardAccent === 'system' ? CT_GH_TEXT : ctWcag(ctRgb(raw), [40, 40, 40]) >= 5.5 ? acc : ctTone(raw, onto(44), 255), td = ctTone(raw, onto(228), 0);
+      var faint = function (g) { return ctFaint(raw, g); };
+      b.style.setProperty('--asga-ui-tk', tk);
+      b.style.setProperty('--asga-ui-td', td);
+      b.style.setProperty('--asga-ui-tc', ctTone(raw, [188, 185, 178], 0));
+      b.style.setProperty('--asga-ui-ek', faint(38) ? tk : acc);
+      b.style.setProperty('--asga-ui-ed', faint(232) ? td : acc);
+      b.style.setProperty('--asga-ui-knob', faint(255) ? ink : '#fff');
+      ctMarkStates(b);
       if (cardAccent === 'system') b.removeAttribute('data-asga-acc'); else b.setAttribute('data-asga-acc', '1');
       alignMenuGap();
     }
@@ -3505,9 +3615,9 @@
         : '<span class="ct-t">' + CT_NIL + '</span>') + '</div>';
     }
     function ctCatText(d) { return d.cp ? ctEsc(d.cp) + (d.cr ? ': ' + ctEsc(d.cr) : '') : ''; }
-    function ctCatl(d, pre) {
+    function ctCatl(d, pre, post) {
       return '<div class="ct-ln">' + (pre || '') + ctCatSvg(d) + '<span class="ct-t">' +
-        (d.cp ? '<b>' + ctEsc(d.cp) + (d.cr ? ':' : '') + '</b>' + (d.cr ? ' <span class="ct-cm">' + ctEsc(d.cr) + '</span>' : '') : CT_NIL) + '</span></div>';
+        (d.cp ? '<b>' + ctEsc(d.cp) + (d.cr ? ':' : '') + '</b>' + (d.cr ? ' <span class="ct-cm">' + ctEsc(d.cr) + '</span>' : '') : CT_NIL) + '</span>' + (post || '') + '</div>';
     }
     function ctNm2(d) { return '<div class="ct-nm2"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>'; }
     function ctIco(sz) { return '<span class="ct-ib" style="--ct-isz:' + sz + 'px" data-ctslot="icon"></span>'; }
@@ -3515,7 +3625,7 @@
     var CT_DE = '<div class="ct-c3" data-ctslot="de"></div>';
     function ctTier(d) {
       var s = d.s;
-      return s >= 10000 ? ['GOLD', '#e7c14a', 'Gold: 10k+ stars'] : s >= 1000 ? ['SILVER', '#c9cdd2', 'Silver: 1k+ stars'] : s > 0 ? ['BRONZE', '#c98a4b', 'Bronze: under 1k stars'] : s === 0 ? ['', '#6b6563', 'No GitHub stars yet'] : ['', '#6b6563', 'No GitHub star count'];
+      return s >= 10000 ? ['GOLD', '#e7c14a', 'Gold: 10k+ stars'] : s >= 1000 ? ['SILVER', '#c9cdd2', 'Silver: 1k+ stars'] : s > 0 ? ['BRONZE', '#dc9c5c', 'Bronze: under 1k stars'] : s === 0 ? ['', '#6b6563', 'No GitHub stars yet'] : ['', '#6b6563', 'No GitHub star count'];
     }
 
     // ---- the designs ----
@@ -3528,7 +3638,7 @@
     function ctAtk(g, col, l, v) { return '<div class="ct-atk"><span class="ct-cost" style="--ct-cc:' + col + '">' + ctGl(g) + '</span><span class="ct-al">' + l + '</span><b>' + v + '</b></div>'; }
     function ctTcBody(d) {
       return '<div class="ct-b"><div class="ct-abil"><span class="ct-tag">ABOUT</span>' + CT_DE + '</div></div>' +
-        '<div class="ct-d">' + ctAtk('down', '#2a8be0', d.Noun, ctNil(d.vD)) + ctAtk('star', '#d9a21b', 'Stars this week', ctNil(d.vG)) + '</div>' +
+        '<div class="ct-d">' + ctAtk('down', '#8b6ee0', d.Noun, ctNil(d.vD)) + ctAtk('star', '#d9a21b', 'Stars this week', ctNil(d.vG)) + '</div>' +
         '<div class="ct-f"><div class="ct-wrr"><div><small>updated</small><b>' + ctNil(d.vU) + '</b></div><div><small>added</small><b>' + ctNil(d.vA) + '</b></div></div></div>';
     }
     function ctColl(d) {
@@ -3550,7 +3660,7 @@
     function ctMedVars(d) { var t = ctTier(d); return '--ct-tier:' + t[1] + ';--ct-tierc:' + (d.s > 0 ? t[1] : 'var(--ct-mut)'); }
     function ctStrip(d) {
       var c = function (col, g, l, v) { return '<div style="--ct-c:' + col + '">' + ctGl(g) + '<b>' + v + '</b><small>' + l + '</small></div>'; };
-      return '<div class="ct-strip">' + c('#d9a21b', 'star', 'this week', ctNil(d.vG)) + c('#2a8be0', 'down', d.noun, ctNil(d.vD)) + c('#8b6ee0', 'upd', 'updated', ctNil(d.vU)) + c('#e0622a', 'add', 'added', ctNil(d.vA)) + '</div>';
+      return '<div class="ct-strip">' + c('#d9a21b', 'star', 'this week', ctNil(d.vG)) + c('#8b6ee0', 'down', d.noun, ctNil(d.vD)) + c('#2a8be0', 'upd', 'updated', ctNil(d.vU)) + c('#e0622a', 'add', 'added', ctNil(d.vA)) + '</div>';
     }
     function ctBuildB1(d, corner) {
       var t = ctTier(d);
@@ -3565,7 +3675,7 @@
       return ctCn(d, corner) + '<div class="ct-h" style="' + ctMedVars(d) + '"><div class="ct-hang"><div class="ct-ribbon"></div><div class="ct-disc" title="' + t[2] + '">' + ctIco(74) + '</div></div>' +
         '<div class="ct-side"><div class="ct-tier">' + t[0] + '</div>' + ctNm2(d) + '<div class="ct-kc">' + ctKind(d) + d.kindw + ctFlags(d) + '</div></div></div>' +
         '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
-        '<div class="ct-f"><div class="ct-medrows">' + r('#d9a21b', 'Stars', ctNil(d.vS)) + r('#2a8be0', d.Noun, ctNil(d.vD)) + r('#8b6ee0', 'Updated', ctNil(d.vU)) + r('#e0622a', 'Added', ctNil(d.vA)) + '</div></div>' +
+        '<div class="ct-f"><div class="ct-medrows">' + r('#d9a21b', 'Stars', ctNil(d.vS)) + r('#8b6ee0', d.Noun, ctNil(d.vD)) + r('#2a8be0', 'Updated', ctNil(d.vU)) + r('#e0622a', 'Added', ctNil(d.vA)) + '</div></div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
     // movie poster (C1)
@@ -3606,13 +3716,13 @@
     }
     // App Facts (E)
     function ctBuildE(d) {
-      var bar = function (v, M) { return v ? Math.max(4, Math.round(Math.log10(v + 1) / Math.log10(M + 1) * 100)) : 0; };
+      var bar = function (v, M) { return v ? Math.min(100, Math.max(4, Math.round(Math.log10(v + 1) / Math.log10(M + 1) * 100))) : 0; };
       var r = function (l, v, meter) { return '<div class="ct-fr"><b>' + l + '</b><span>' + v + '</span>' + meter + '</div>'; };
       var mt = function (v, M) { return v == null ? '<span class="ct-meter ct-none"></span>' : '<span class="ct-meter"><span class="ct-mi" style="width:' + bar(v, M) + '%"></span></span>'; };
       return '<div class="ct-h"><div class="ct-est' + (d.st ? ctStc(d) : '') + '">' + (d.st ? ctBtxt(d.st, d) : '') + '</div>' + ctIco(72) + ctNm2(d) +
         '<div class="ct-serv">' + ctKind(d) + '<span class="ct-sv">Serving: 1 ' + (d.plug ? 'plugin' : 'container') + '</span>' + ctFlags(d) + '</div></div>' +
         '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
-        '<div class="ct-f"><div class="ct-hd"><span>Amount</span><span>vs. top app</span></div>' + r('Stars', ctNil(d.vS), mt(d.s, 40265)) + r(d.Noun, ctNil(d.vD), mt(d.dl, 106570901)) +
+        '<div class="ct-f"><div class="ct-hd"><span>Amount</span><span>vs. top app</span></div>' + r('Stars', ctNil(d.vS), mt(d.s, topStars)) + r(d.Noun, ctNil(d.vD), mt(d.dl, topPulls)) +
         r('Updated', ctNil(d.vU), '<span class="ct-meter ct-nil"></span>') + r('Added', ctNil(d.vA), '<span class="ct-meter ct-nil"></span>') + '</div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
@@ -3637,21 +3747,28 @@
     function ctBadge(l, v, c) { return '<span class="ct-sb"><i>' + l + '</i><b class="' + c + '">' + ctEsc(v) + '</b></span>'; }
     function ctBuildG(d) {
       var a = d.a, rp = String(a.rp || ''), sl = rp.indexOf('/');
-      var own = sl > 0 ? rp.slice(0, sl) : d.au, rn = sl > 0 ? rp.slice(sl + 1) : '';
-      var path = own ? ctEsc(own) + (rn ? ' / ' + ctEsc(rn) : '') : CT_NIL;
-      var tag = d.st ? '<span class="ct-gst' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '';
+      // The top line is the repository's owner, as on GitHub; the repo name
+      // has its own line beside the repo facts, so neither is cut short.
+      // Without a repo it names the kind of app: the maintainer already has
+      // a row of their own.
+      var own = sl > 0 ? rp.slice(0, sl) : '', rn = sl > 0 ? rp.slice(sl + 1) : '';
+      var path = own ? ctEsc(own) : (d.plug ? 'Plugin' : 'Docker');
+      var repoLn = rn ? '<span class="ct-grepo" title="' + ctEsc(rp) + '">' + ctOct('repo') + '<em>' + ctEsc(rn) + '</em></span>' : '';
+      var gw = { 'new': 'New', upd: 'Updated', hot: 'Trending', rise: 'Rising' }[d.st];
+      // the word alone: the card's own stats already carry the date
+      var tag = d.st ? '<span class="ct-gst' + ctStc(d) + '" title="' + ctEsc(gw + ' ' + ctStFact(d.st, d)) + '">' + gw + '</span>' : '';
       var bd = (d.plug && a.vr ? ctBadge('version', a.vr, 'ct-sb-v') : '') +
         (d.vD != null ? ctBadge(d.noun, d.vD, 'ct-sb-d') : '') +
         (d.vS != null ? ctBadge('stars', d.vS, 'ct-sb-s') : '') +
         (a.mv ? ctBadge('unraid', a.mv + '+', 'ct-sb-u') : '');
-      var rr = a.fk != null
+      var rr = repoLn + (a.fk != null
         ? '<span title="Open issues and pull requests">' + ctOct('issue') + '<b>' + fmt(a.oi) + '</b> Open</span>' +
           '<span>' + ctOct('fork') + '<b>' + fmt(a.fk) + '</b> ' + (a.fk === 1 ? 'Fork' : 'Forks') + '</span>' +
           '<span>' + ctOct('law') + (a.li ? ctEsc(a.li) : 'No license') + '</span>'
-        : '<span class="ct-gnil">' + (rp ? 'No repo details yet' : 'No GitHub repo listed') + '</span>';
+        : '<span class="ct-gnil">' + (rp ? 'No repo details yet' : 'No GitHub repo listed') + '</span>');
       var st = function (v, l) { return '<div><b>' + ctNil(v) + '</b><span>' + l + '</span></div>'; };
-      return '<div class="ct-h"><div class="ct-gh"><div class="ct-go">' + tag + '<span class="ct-t" title="' + (rp ? ctEsc(rp) : '') + '">' + path + '</span></div>' +
-        '<div class="ct-gn"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div></div>' + ctIco(46) + '</div>' +
+      return '<div class="ct-h"><div class="ct-gh"><div class="ct-go"><span class="ct-t" title="' + (rp ? ctEsc(rp) : '') + '">' + path + '</span></div>' +
+        '<div class="ct-gn"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span>' + tag + '</div></div>' + ctIco(46) + '</div>' +
         '<div class="ct-b">' + CT_DE + '</div>' +
         '<div class="ct-d"><div class="ct-sbs">' + bd + '</div><div class="ct-rr">' + rr + ctFlags(d) + '</div></div>' +
         '<div class="ct-f">' + ctWho(d) + ctCatl(d) + '<div class="ct-gs">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
@@ -3694,7 +3811,7 @@
         '<div class="ct-scn"><span class="ct-neo" data-ctslot="neon"></span><div class="ct-stx"><div class="ct-st1"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>' +
         (sub ? '<div class="ct-st2">' + ctEsc(sub) + '</div>' : '') + '</div>' +
         (d.st ? '<span class="ct-sfl' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '') + '</div></div>' +
-        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d, '', ctFlags(d)) + '</div><div class="ct-d">' + CT_DE + '</div>' +
         '<div class="ct-f"><div class="ct-ss">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
@@ -3711,7 +3828,7 @@
         '<div class="ct-mt"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>' +
         '<span class="ct-neo" data-ctslot="neon"></span>' +
         '<div class="ct-mbt"><span class="ct-mv">' + ctEsc(sub) + '</span>' + ctCrab('ct-cm') + '</div></div></div>' +
-        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d, '', ctFlags(d)) + '</div><div class="ct-d">' + CT_DE + '</div>' +
         '<div class="ct-f"><div class="ct-ss">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
@@ -4447,7 +4564,9 @@
       var l = (mx + mn) / 2, sat = c ? c / (1 - Math.abs(2 * l - 1)) : 0;
       var inRange = l >= .5 && l <= .65 && (!c || sat >= .6);
       if (c) sat = Math.max(sat, .6);
-      var p1 = inRange ? null : ctHsl(h, sat, Math.min(.65, Math.max(.5, l)));
+      var l1 = Math.min(.65, Math.max(.5, l)), p1 = inRange ? null : ctHsl(h, sat, l1);
+      // a purple or blue tube is lightened until it reads on the night sky
+      while (ctWcag(p1 || ctRgb('#' + cardAccent), [11, 26, 51]) < 4.7 && l1 < .85) { l1 += .02; p1 = ctHsl(h, sat, l1); }
       var p2 = ctHsl(h, sat, .8), p3 = ctHsl(h, sat, .3);
       return [p1 ? 'rgb(' + p1.join(',') + ')' : '#' + cardAccent, 'rgb(' + p2.join(',') + ')', 'rgb(' + p3.join(',') + ')'];
     }
@@ -4762,7 +4881,7 @@
       // before it is ever cut. Every card steps down together: all reads,
       // then all writes, so a page of cards costs one layout a step, not
       // one a card a step.
-      ctShrink(root.querySelectorAll('.asga-ct .ct-gn > span'), .7, .5, function (e) { return e.scrollWidth > e.clientWidth + 1; }, 'clientWidth');
+      ctShrink(root.querySelectorAll('.asga-ct .ct-gn > span:first-child'), .7, .5, function (e) { return e.scrollWidth > e.clientWidth; }, 'clientWidth');
       ctShrink(root.querySelectorAll('.asga-ct :is(.ct-st1, .ct-mt) > span'), .65, 1, function (e) { return e.scrollHeight > e.clientHeight + 3; }, 'clientHeight');
       // Its badges stay on one line too: a badge that would be cut by the
       // card's edge is hidden whole, from the right, rather than half shown.
@@ -4860,7 +4979,8 @@
       var upd = appUpdate(a);
       if (upd) {
         // An update is waiting: Update takes Installed's (or Edit's) place,
-        // filled like Install because it is again the thing the card is for.
+        // filled like Install because it is again the thing the card is for,
+        // in the update color the Updated label wears.
         var upBtn = mkBtn('Update', 'asga-appupd');
         upBtn.title = upd.kind === 'plugin' ? 'Install the new version of this plugin' : 'Pull the new image and recreate ' + upd.target.split('*').join(', ');
         tile.setAttribute('data-updkind', upd.kind);
@@ -4895,7 +5015,8 @@
         for (var bi = 0; bi < btns.children.length; bi++) {
           var bn = btns.children[bi];
           bn.classList.add('ct-btn');
-          if (bn.classList.contains('asga-install') || bn.classList.contains('asga-appupd')) bn.classList.add('ct-go');
+          if (bn.classList.contains('asga-install')) bn.classList.add('ct-go');
+          if (bn.classList.contains('asga-appupd')) bn.classList.add('ct-up');
           if (bn.classList.contains('asga-btn-installed') || bn.classList.contains('asga-edit')) bn.classList.add('ct-done');
         }
       }
@@ -5527,9 +5648,22 @@
     // ("Installed Apps"), by pulling the grid up under the search band. Only
     // ever closes a gap; a heading already level with or above the item is
     // left alone.
+    // Letters carry their own side space (an A almost none, a P a lot), so the
+    // heading is placed by its first letter's ink: 2px inside the left edge the
+    // search box and the cards share, whatever the word, font or theme.
+    var headCtx = null;
+    function alignHeadInk(title) {
+      if (!title || !title.textContent) return;
+      var cs = getComputedStyle(title);
+      headCtx = headCtx || document.createElement('canvas').getContext('2d');
+      headCtx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      var m = headCtx.measureText(title.textContent.charAt(0));
+      if (typeof m.actualBoundingBoxLeft === 'number') title.style.marginLeft = (2 + m.actualBoundingBoxLeft).toFixed(2) + 'px';
+    }
     function alignHeading() {
       var view = document.getElementById('asga-view');
       var title = document.querySelector('#asga-count .asga-count-title');
+      alignHeadInk(title);
       // Measured only at the top of the page, since the band and the menu are
       // sticky and their rects stop being flow positions once scrolled. A
       // resize while scrolled keeps the offset from the last measurement.
@@ -7409,7 +7543,7 @@
         function () {
           try { window.ca_pluginUpdateInstall('modern.appstore.plg'); } catch (e) {}
         },
-        { title: 'Update Available', ok: 'Update' }
+        { title: 'Update Available', ok: 'Update', okClass: 'asga-modal-upd' }
       );
     }
 
@@ -7505,7 +7639,7 @@
     // hugs its longest entry and the content column's left padding takes up
     // the difference. Only while the two sit side by side; on a narrow window
     // CA stacks or hides the menu and its own layout stands.
-    var menuGapRaf = 0;
+    var menuGapRaf = 0, menuLate = false;
     function alignMenuGap() {
       if (menuGapRaf) return;
       menuGapRaf = requestAnimationFrame(function () {
@@ -7566,7 +7700,14 @@
         // a styled menu is a panel whose top edge sits level with the search
         // box's; the plain menu keeps Home on the search box's line
         var sb = document.getElementById('searchBox');
-        if (document.body.hasAttribute('data-asga-menu') && sb && sb.getBoundingClientRect().height) {
+        // The search band is sticky, so once the page is scrolled its rect is
+        // not where the menu should start: a theme picked from half way down
+        // used to push the menu that far down the page. The offset is left as
+        // it was and measured again on the way back to the top.
+        menuLate = window.scrollY !== 0;
+        if (menuLate) {
+          // measured at the top
+        } else if (document.body.hasAttribute('data-asga-menu') && sb && sb.getBoundingClientRect().height) {
           var d = sb.getBoundingClientRect().top - menu.getBoundingClientRect().top;
           if (Math.abs(d) >= 0.5) menu.style.setProperty('margin-top', 'calc(' + getComputedStyle(menu).marginTop + ' + ' + d.toFixed(1) + 'px)', 'important');
           // and its first label (Home) sits on the search box's text line
@@ -7666,13 +7807,14 @@
       for (var k = 0; k < 3; k++) {
         var bb = band.getBoundingClientRect(), cs = getComputedStyle(band);
         var dl = bb.left - l, dr = rr - bb.right;
-        if (Math.abs(dl) < 1 && Math.abs(dr) < 1) break;
+        if (Math.abs(dl) < .1 && Math.abs(dr) < .1) break;
         // CA and the store's own sheet both set this margin !important
-        band.style.setProperty('margin-left', ((parseFloat(cs.marginLeft) || 0) - dl).toFixed(1) + 'px', 'important');
-        band.style.setProperty('margin-right', ((parseFloat(cs.marginRight) || 0) - dr).toFixed(1) + 'px', 'important');
+        band.style.setProperty('margin-left', ((parseFloat(cs.marginLeft) || 0) - dl).toFixed(2) + 'px', 'important');
+        band.style.setProperty('margin-right', ((parseFloat(cs.marginRight) || 0) - dr).toFixed(2) + 'px', 'important');
       }
     }
     window.addEventListener('resize', alignMenuGap);
+    window.addEventListener('scroll', function () { if (menuLate && window.scrollY === 0) alignMenuGap(); }, { passive: true });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(alignMenuGap);
     // A menu label changes width when a font arrives, the theme's caps go on,
     // or CA fills in its category list; each one has to re-fit the column.

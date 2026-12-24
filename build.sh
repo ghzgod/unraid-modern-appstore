@@ -110,6 +110,18 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- GitHub cards show the repo owner on top, the repo name beside its
+  facts and the status label beside the app name.
+- Install, Installed and Update each have their own color, matched by the
+  status labels.
+- Toolbar, side menu, settings and dialogs follow the card theme's color.
+- SpaceinvaderOne cards show Official, Beta and the other app flags.
+- Fixed cards that stayed gray, the side menu dropping down the page after a
+  theme change, and the toolbar running off the edge on phones.
+- Fixed the page heading's alignment and hard to read text on the White,
+  Azure and Gray Unraid themes.
+
+##2026.12.22
 - New card themes: GitHub, SpaceinvaderOne and SpaceinvaderOne V2.
 - New App Logos setting: Theme logo, Theme logo V2 or Default logo.
 - Theme Accent, with ready-made colors.
