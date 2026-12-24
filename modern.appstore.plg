@@ -2,7 +2,7 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name    "modern.appstore">
 <!ENTITY author  "ghzgod">
-<!ENTITY version "2026.12.22">
+<!ENTITY version "2026.12.24">
 <!ENTITY plugin  "https://raw.githubusercontent.com/ghzgod/unraid-modern-appstore/main/modern.appstore.plg">
 <!ENTITY support "https://github.com/ghzgod/unraid-modern-appstore">
 ]>
@@ -14,6 +14,18 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" pluginURL="&plugin;" launch="Settings/ModernAppStore" min="6.12" support="&support;">
 
 <CHANGES>
+##2026.12.24
+- GitHub cards show the repo owner on top, the repo name beside its
+  facts and the status label beside the app name.
+- Install, Installed and Update each have their own color, matched by the
+  status labels.
+- Toolbar, side menu, settings and dialogs follow the card theme's color.
+- SpaceinvaderOne cards show Official, Beta and the other app flags.
+- Fixed cards that stayed gray, the side menu dropping down the page after a
+  theme change, and the toolbar running off the edge on phones.
+- Fixed the page heading's alignment and hard to read text on the White,
+  Azure and Gray Unraid themes.
+
 ##2026.12.22
 - New card themes: GitHub, SpaceinvaderOne and SpaceinvaderOne V2.
 - New App Logos setting: Theme logo, Theme logo V2 or Default logo.
@@ -5404,6 +5416,7 @@ echo json_encode(['error' => 'method not allowed']);
     var PREFIX = '/plugins/modern.appstore/';
 
     var APPS = [];
+    var topStars = 0, topPulls = 0; // the feed's highest counts: App Facts' full bar
     var view = { sort: 'new', q: '', cat: '', catLabel: 'All Apps', special: '', page: 1, perPage: 96 };
     // the configured opening sort, overwritten once applist.php answers with the
     // server's real value; 'new' is only what's used before that response lands
@@ -5859,7 +5872,7 @@ echo json_encode(['error' => 'method not allowed']);
     try { toneMap = JSON.parse(localStorage.getItem(TONE_KEY) || '{}') || {}; } catch (e) { toneMap = {}; }
     // Entries stamped -1 by an older build are a stale failure, not a fact
     // about the icon, so they are dropped and the icon is asked about again.
-    Object.keys(toneMap).forEach(function (u) { if (toneMap[u] === -1) delete toneMap[u]; });
+    Object.keys(toneMap).forEach(function (u) { if (toneFailed(toneMap[u])) delete toneMap[u]; });
     // the catalog runs to four and a half thousand icons and localStorage to a
     // few megabytes, so the map starts over rather than growing without end
     if (Object.keys(toneMap).length > 2500) toneMap = {};
@@ -6047,13 +6060,33 @@ echo json_encode(['error' => 'method not allowed']);
       if (!toneTimer) toneTimer = setTimeout(flushTone, 200);
     }
     // A -1 answer means the server could not fetch or read the icon just
-    // then. It is kept for this page load so the tile is not asked about on
-    // every render, and never written to storage: one bad batch used to gray
-    // every strip in it for good in that browser.
+    // then. It is held so the tile is not asked about on every render, asked
+    // again after 5 and then 20 seconds (retryTone), and never written to
+    // storage: one bad batch used to gray every strip in it for good.
     function keepableTones() {
       var out = {};
       Object.keys(toneMap).forEach(function (u) { if (toneMap[u] !== -1) out[u] = toneMap[u]; });
       return out;
+    }
+    // icontone.php answers a failed icon with a record of its own, [-1, '', ...],
+    // and leaves out a URL the catalog does not name. Read as a real answer,
+    // the first was stored and kept that card gray across reloads.
+    function toneFailed(rec) {
+      return rec === undefined || rec === null || rec === -1 || (Array.isArray(rec) && rec[0] === -1 && !rec[1]);
+    }
+    var toneTries = {};
+    function retryTone(urls) {
+      [5000, 20000].forEach(function (wait, i) {
+        var again = urls.filter(function (u) { return toneMap[u] === -1 && (toneTries[u] || 0) === i; });
+        if (!again.length) return;
+        again.forEach(function (u) { toneTries[u] = i + 1; });
+        setTimeout(function () {
+          var ask = {};
+          again.forEach(function (u) { if (toneMap[u] === -1) { delete toneMap[u]; ask[u] = 1; } });
+          var live = document.querySelectorAll('.asga-tile img');
+          for (var k = 0; k < live.length; k++) if (ask[live[k].currentSrc || live[k].src]) queueTone(live[k]);
+        }, wait);
+      });
     }
     function flushTone() {
       toneTimer = null;
@@ -6071,7 +6104,7 @@ echo json_encode(['error' => 'method not allowed']);
         body: csrfBody(toneParams)
       }).then(function (j) {
           batch.forEach(function (u) {
-            var lum = (j && j[u] !== undefined) ? j[u] : -1;
+            var lum = (j && !toneFailed(j[u])) ? j[u] : -1;
             toneMap[u] = lum;
             (tonePending[u] || []).forEach(function (im) { paintTone(im, lum); });
             delete tonePending[u];
@@ -6082,12 +6115,14 @@ echo json_encode(['error' => 'method not allowed']);
           // The -1 answers stay in toneMap for this page load only and are
           // left out of what goes to storage.
           try { localStorage.setItem(TONE_KEY, JSON.stringify(keepableTones())); } catch (e) {}
+          retryTone(batch);
           if (Object.keys(tonePending).length && !toneTimer) toneTimer = setTimeout(flushTone, 200);
         })
         .catch(function () {
-          // the endpoint is missing or the server refused; the queue is dropped
+          // the endpoint is missing or the server refused; the queue is held
           // rather than asked again on every render
           batch.forEach(function (u) { toneMap[u] = -1; delete tonePending[u]; });
+          retryTone(batch);
         });
     }
 
@@ -6120,6 +6155,8 @@ echo json_encode(['error' => 'method not allowed']);
         .then(function (r) { return r.ok ? r.json() : null; })
         .then(function (j) {
           APPS = dedupe((j && j.apps) || []);
+          topStars = topPulls = 0;
+          APPS.forEach(function (a) { topStars = Math.max(topStars, a.s || 0); topPulls = Math.max(topPulls, a.dl || 0); });
           REP = null;
           if (j && j.historyDays != null) historyDays = j.historyDays;
           relabelYearSorts();
@@ -8074,7 +8111,7 @@ echo json_encode(['error' => 'method not allowed']);
       cancelBtn.textContent = opts.cancel || 'Cancel';
       var okBtn = document.createElement('button');
       okBtn.type = 'button';
-      okBtn.className = 'asga-modal-btn asga-modal-ok';
+      okBtn.className = 'asga-modal-btn asga-modal-ok' + (opts.okClass ? ' ' + opts.okClass : '');
       okBtn.textContent = onOk ? (opts.ok || 'OK') : 'OK';
       if (onOk) actions.appendChild(cancelBtn);
       actions.appendChild(okBtn);
@@ -8558,23 +8595,91 @@ echo json_encode(['error' => 'method not allowed']);
     }
     function ctAccentOr(v) { return ctHexOr(v) || 'system'; }
     function ctLum(v) { return .299 * v[0] + .587 * v[1] + .114 * v[2]; }
-    // The accent the cards wear, and the ink that reads on it
-    function ctAccentVals() {
-      if (cardAccent === 'system') return ['var(--brand-orange, #ff8c2f)', '#1d1b1b'];
-      var v = [parseInt(cardAccent.slice(0, 2), 16), parseInt(cardAccent.slice(2, 4), 16), parseInt(cardAccent.slice(4, 6), 16)];
-      // the ink with the higher WCAG contrast on the accent: white on pink or
-      // red read at about 3:1, the dark ink at about 5:1
-      var rl = function (c) { c = c.map(function (x) { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
-      var L = rl(v), dark = rl([29, 27, 27]);
-      return ['#' + cardAccent, (L + .05) / (dark + .05) >= 1.05 / (L + .05) ? '#1d1b1b' : '#fff'];
+    // white or the dark ink, whichever has the higher WCAG contrast on a color
+    function ctRgb(c) {
+      var m = /^#(..)(..)(..)$/.exec(c);
+      return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : (/(\d+)\D+(\d+)\D+(\d+)/.exec(c) || [0, 0, 0, 0]).slice(1, 4).map(Number);
+    }
+    function ctWcag(a, b) {
+      var rl = function (v) { v = v.map(function (x) { x /= 255; return x <= .03928 ? x / 12.92 : Math.pow((x + .055) / 1.055, 2.4); }); return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]; };
+      var x = rl(a), y = rl(b);
+      return (Math.max(x, y) + .05) / (Math.min(x, y) + .05);
+    }
+    function ctInk(c) {
+      var v = ctRgb(c), d = ctWcag(v, [29, 27, 27]), w = ctWcag(v, [255, 255, 255]);
+      // a middle tone like purple passes with neither; pure black does
+      return Math.max(d, w) < 4.5 ? '#000' : d >= w ? '#1d1b1b' : '#fff';
+    }
+    // a color mixed toward white (or black) just until it reads as text on bg
+    function ctTone(c, bg, to) {
+      var v = ctRgb(c), o = v;
+      for (var k = .06; ctWcag(o, bg) < 4.7 && k <= 1; k += .06) o = v.map(function (x) { return Math.round(x + (to - x) * k); });
+      return 'rgb(' + o.join(',') + ')';
+    }
+    // a fill so close to a gray surface that a button drawn in it loses its shape
+    function ctFaint(c, g) { return ctWcag(ctRgb(c), [g, g, g]) < 1.6; }
+    // a color's hue in degrees, or -1 for a gray, which matches nothing
+    function ctHue(c) {
+      var v = ctRgb(c), mx = Math.max.apply(null, v), d = mx - Math.min.apply(null, v);
+      if (d < 30) return -1;
+      var h = mx === v[0] ? (v[1] - v[2]) / d : mx === v[1] ? (v[2] - v[0]) / d + 2 : (v[0] - v[1]) / d + 4;
+      return (h * 60 + 360) % 360;
+    }
+    // The accent the cards wear, and the ink that reads on it. Theme default is
+    // the design's own: GitHub's green, the SpaceinvaderOne neon, and Unraid's
+    // orange on the rest.
+    var CT_GH_GREEN = '#238636';
+    function ctAccentVals(theme) {
+      var fam = CT_MENU_FAM[ctSplit(theme || cardTheme)[0]];
+      if (cardAccent !== 'system') return ['#' + cardAccent, ctInk('#' + cardAccent)];
+      if (fam === 'gh') return [CT_GH_GREEN, '#fff'];
+      if (fam === 'neon') { var n = ctNeonPair(theme)[0]; return [n, ctInk(n)]; }
+      return ['var(--brand-orange, #ff8c2f)', '#1d1b1b'];
+    }
+    // What each color says, the same on buttons and status labels:
+    //   accent            Install, New
+    //   green outline     Installed, Edit
+    //   update color      Update, Updated
+    //   lime, violet      Trending, Rising
+    // A state whose hue lands within 47 degrees of the accent takes its spare,
+    // so Update never looks like Install and no label looks like New.
+    // Each is [color, spare]; the update color also has a brighter tone for
+    // text and neon on a dark surface.
+    var CT_STATES = { upd: ['#1f6feb', '#f2a93b'], updT: ['#58a6ff', '#ffb84d'], hot: ['#b5e61d', '#ff6fb5'], rise: ['#7c4dff', '#0f766e'] };
+    function ctMarkStates(el, theme) {
+      var acc = ctAccentVals(theme)[0], ah = ctHue(/^var/.test(acc) ? '#ff8c2f' : acc);
+      var near = function (c) { var h = ctHue(c), d = Math.abs(h - ah); return ah >= 0 && Math.min(d, 360 - d) < 47; };
+      var pick = function (k) { return CT_STATES[k][near(CT_STATES[k][0]) ? 1 : 0]; };
+      var upd = pick('upd');
+      el.style.setProperty('--asga-st-upd', upd);
+      el.style.setProperty('--asga-st-upd-ink', ctInk(upd));
+      el.style.setProperty('--asga-st-upd-t', CT_STATES.updT[upd === CT_STATES.upd[0] ? 0 : 1]);
+      el.style.setProperty('--asga-st-hot', pick('hot'));
+      el.style.setProperty('--asga-st-rise', pick('rise'));
+      // the same three as text on their own tint on a light page
+      [['upd', upd], ['hot', pick('hot')], ['rise', pick('rise')]].forEach(function (s) {
+        el.style.setProperty('--asga-st-' + s[0] + '-d', ctTone(s[1], ctRgb(s[1]).map(function (x) { return x * .16 + 245 * .84; }), 0));
+      });
+      // the neon cards draw Install as an outline too, so on a green neon
+      // Installed goes plain
+      if (CT_MENU_FAM[ctSplit(theme || cardTheme)[0]] === 'neon' && near('#5cbf73')) el.style.setProperty('--asga-st-in', '#c9d1d9');
+      else el.style.removeProperty('--asga-st-in');
     }
     function ctMarkGrid(grid, theme) {
       if (!grid) return;
       grid.classList.toggle('asga-grid-ct', ctSplit(cardTheme)[0] !== 'classic');
       grid.classList.toggle('asga-tint', cardAccent !== 'system');
-      var v = ctAccentVals();
+      var v = ctAccentVals(theme);
+      ctMarkStates(grid, theme);
       grid.style.setProperty('--asga-card-accent', v[0]);
       grid.style.setProperty('--asga-card-accent-ink', v[1]);
+      // the accent as text on its own faint tint, for the dark and light pages
+      var ac = /^var/.test(v[0]) ? '#ff8c2f' : v[0], mix = function (g) { return ctRgb(ac).map(function (x) { return x * .16 + g * .84; }); };
+      grid.style.setProperty('--asga-card-accent-t', ctTone(ac, mix(38), 255));
+      grid.style.setProperty('--asga-card-accent-d', ctTone(ac, mix(245), 0));
+      // Install keeps an edge where the accent would vanish into the card
+      grid.classList.toggle('asga-faint-k', ctFaint(ac, 38));
+      grid.classList.toggle('asga-faint-l', ctFaint(ac, 232));
       var nn = ctNeonPair(theme);
       grid.style.setProperty('--ct-neon', nn[0]);
       grid.style.setProperty('--ct-neon2', nn[1]);
@@ -8585,7 +8690,9 @@ echo json_encode(['error' => 'method not allowed']);
     // own side nav does, and the other themes tint it in the card accent.
     // which side menu and header dress each card theme takes (inject.css)
     var CT_MENU_FAM = { classic: 'classic', A1: 'tc', B1: 'medal', B2: 'medal', C1: 'poster', D1: 'cart', E: 'facts', G: 'gh', S1: 'neon', S2: 'neon' };
-    var CT_MENU_ACC = { gh: '#4493f8' };
+    // GitHub's green as it prints text and outlines on its dark canvas; its
+    // buttons keep the darker CT_GH_GREEN
+    var CT_GH_TEXT = '#3fb950';
     function ctMarkMenu() {
       var b = document.body, base = ctSplit(cardTheme)[0];
       // the header's controls (search, sort, toggle, settings) always follow
@@ -8596,12 +8703,27 @@ echo json_encode(['error' => 'method not allowed']);
       else { b.removeAttribute('data-asga-chrome'); b.removeAttribute('data-asga-menu-t'); }
       if (fam) b.setAttribute('data-asga-menu', fam); else b.removeAttribute('data-asga-menu');
       var av = ctAccentVals();
-      // a picked accent is used as is; Theme default is the color the cards
-      // themselves mark with: the neon, GitHub's link blue, and Unraid's
-      // accent (the medals' corner, the poster's banner) on the rest
-      var acc = cf === 'neon' ? ctNeonPair(cardTheme)[0] : (cardAccent === 'system' && CT_MENU_ACC[cf]) || av[0];
+      // the same accent the cards wear, so the toolbar, the side menu, the
+      // drawers and the dialogs always agree with the Install button
+      var acc = cf === 'neon' ? ctNeonPair(cardTheme)[0] : av[0], ink = cf === 'neon' ? ctInk(acc) : av[1], raw = /^var/.test(acc) ? '#ff8c2f' : acc;
       b.style.setProperty('--asga-menu-acc', acc);
-      b.style.setProperty('--asga-menu-ink', av[1]);
+      b.style.setProperty('--asga-menu-ink', ink);
+      b.style.setProperty('--asga-ui', acc);
+      b.style.setProperty('--asga-ui-ink', ink);
+      // The accent fills buttons and switches as picked. As text or an outline
+      // it is toned until it reads on what is behind it: -tk on dark, -td on
+      // light, -tc on the cartridge's plastic. -ek and -ed edge a filled
+      // button, toned only when the fill would vanish into the page.
+      var onto = function (g) { return ctRgb(raw).map(function (x) { return x * .2 + g * .8; }); };
+      var tk = cf === 'gh' && cardAccent === 'system' ? CT_GH_TEXT : ctWcag(ctRgb(raw), [40, 40, 40]) >= 5.5 ? acc : ctTone(raw, onto(44), 255), td = ctTone(raw, onto(228), 0);
+      var faint = function (g) { return ctFaint(raw, g); };
+      b.style.setProperty('--asga-ui-tk', tk);
+      b.style.setProperty('--asga-ui-td', td);
+      b.style.setProperty('--asga-ui-tc', ctTone(raw, [188, 185, 178], 0));
+      b.style.setProperty('--asga-ui-ek', faint(38) ? tk : acc);
+      b.style.setProperty('--asga-ui-ed', faint(232) ? td : acc);
+      b.style.setProperty('--asga-ui-knob', faint(255) ? ink : '#fff');
+      ctMarkStates(b);
       if (cardAccent === 'system') b.removeAttribute('data-asga-acc'); else b.setAttribute('data-asga-acc', '1');
       alignMenuGap();
     }
@@ -8882,9 +9004,9 @@ echo json_encode(['error' => 'method not allowed']);
         : '<span class="ct-t">' + CT_NIL + '</span>') + '</div>';
     }
     function ctCatText(d) { return d.cp ? ctEsc(d.cp) + (d.cr ? ': ' + ctEsc(d.cr) : '') : ''; }
-    function ctCatl(d, pre) {
+    function ctCatl(d, pre, post) {
       return '<div class="ct-ln">' + (pre || '') + ctCatSvg(d) + '<span class="ct-t">' +
-        (d.cp ? '<b>' + ctEsc(d.cp) + (d.cr ? ':' : '') + '</b>' + (d.cr ? ' <span class="ct-cm">' + ctEsc(d.cr) + '</span>' : '') : CT_NIL) + '</span></div>';
+        (d.cp ? '<b>' + ctEsc(d.cp) + (d.cr ? ':' : '') + '</b>' + (d.cr ? ' <span class="ct-cm">' + ctEsc(d.cr) + '</span>' : '') : CT_NIL) + '</span>' + (post || '') + '</div>';
     }
     function ctNm2(d) { return '<div class="ct-nm2"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>'; }
     function ctIco(sz) { return '<span class="ct-ib" style="--ct-isz:' + sz + 'px" data-ctslot="icon"></span>'; }
@@ -8892,7 +9014,7 @@ echo json_encode(['error' => 'method not allowed']);
     var CT_DE = '<div class="ct-c3" data-ctslot="de"></div>';
     function ctTier(d) {
       var s = d.s;
-      return s >= 10000 ? ['GOLD', '#e7c14a', 'Gold: 10k+ stars'] : s >= 1000 ? ['SILVER', '#c9cdd2', 'Silver: 1k+ stars'] : s > 0 ? ['BRONZE', '#c98a4b', 'Bronze: under 1k stars'] : s === 0 ? ['', '#6b6563', 'No GitHub stars yet'] : ['', '#6b6563', 'No GitHub star count'];
+      return s >= 10000 ? ['GOLD', '#e7c14a', 'Gold: 10k+ stars'] : s >= 1000 ? ['SILVER', '#c9cdd2', 'Silver: 1k+ stars'] : s > 0 ? ['BRONZE', '#dc9c5c', 'Bronze: under 1k stars'] : s === 0 ? ['', '#6b6563', 'No GitHub stars yet'] : ['', '#6b6563', 'No GitHub star count'];
     }
 
     // ---- the designs ----
@@ -8905,7 +9027,7 @@ echo json_encode(['error' => 'method not allowed']);
     function ctAtk(g, col, l, v) { return '<div class="ct-atk"><span class="ct-cost" style="--ct-cc:' + col + '">' + ctGl(g) + '</span><span class="ct-al">' + l + '</span><b>' + v + '</b></div>'; }
     function ctTcBody(d) {
       return '<div class="ct-b"><div class="ct-abil"><span class="ct-tag">ABOUT</span>' + CT_DE + '</div></div>' +
-        '<div class="ct-d">' + ctAtk('down', '#2a8be0', d.Noun, ctNil(d.vD)) + ctAtk('star', '#d9a21b', 'Stars this week', ctNil(d.vG)) + '</div>' +
+        '<div class="ct-d">' + ctAtk('down', '#8b6ee0', d.Noun, ctNil(d.vD)) + ctAtk('star', '#d9a21b', 'Stars this week', ctNil(d.vG)) + '</div>' +
         '<div class="ct-f"><div class="ct-wrr"><div><small>updated</small><b>' + ctNil(d.vU) + '</b></div><div><small>added</small><b>' + ctNil(d.vA) + '</b></div></div></div>';
     }
     function ctColl(d) {
@@ -8927,7 +9049,7 @@ echo json_encode(['error' => 'method not allowed']);
     function ctMedVars(d) { var t = ctTier(d); return '--ct-tier:' + t[1] + ';--ct-tierc:' + (d.s > 0 ? t[1] : 'var(--ct-mut)'); }
     function ctStrip(d) {
       var c = function (col, g, l, v) { return '<div style="--ct-c:' + col + '">' + ctGl(g) + '<b>' + v + '</b><small>' + l + '</small></div>'; };
-      return '<div class="ct-strip">' + c('#d9a21b', 'star', 'this week', ctNil(d.vG)) + c('#2a8be0', 'down', d.noun, ctNil(d.vD)) + c('#8b6ee0', 'upd', 'updated', ctNil(d.vU)) + c('#e0622a', 'add', 'added', ctNil(d.vA)) + '</div>';
+      return '<div class="ct-strip">' + c('#d9a21b', 'star', 'this week', ctNil(d.vG)) + c('#8b6ee0', 'down', d.noun, ctNil(d.vD)) + c('#2a8be0', 'upd', 'updated', ctNil(d.vU)) + c('#e0622a', 'add', 'added', ctNil(d.vA)) + '</div>';
     }
     function ctBuildB1(d, corner) {
       var t = ctTier(d);
@@ -8942,7 +9064,7 @@ echo json_encode(['error' => 'method not allowed']);
       return ctCn(d, corner) + '<div class="ct-h" style="' + ctMedVars(d) + '"><div class="ct-hang"><div class="ct-ribbon"></div><div class="ct-disc" title="' + t[2] + '">' + ctIco(74) + '</div></div>' +
         '<div class="ct-side"><div class="ct-tier">' + t[0] + '</div>' + ctNm2(d) + '<div class="ct-kc">' + ctKind(d) + d.kindw + ctFlags(d) + '</div></div></div>' +
         '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
-        '<div class="ct-f"><div class="ct-medrows">' + r('#d9a21b', 'Stars', ctNil(d.vS)) + r('#2a8be0', d.Noun, ctNil(d.vD)) + r('#8b6ee0', 'Updated', ctNil(d.vU)) + r('#e0622a', 'Added', ctNil(d.vA)) + '</div></div>' +
+        '<div class="ct-f"><div class="ct-medrows">' + r('#d9a21b', 'Stars', ctNil(d.vS)) + r('#8b6ee0', d.Noun, ctNil(d.vD)) + r('#2a8be0', 'Updated', ctNil(d.vU)) + r('#e0622a', 'Added', ctNil(d.vA)) + '</div></div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
     // movie poster (C1)
@@ -8983,13 +9105,13 @@ echo json_encode(['error' => 'method not allowed']);
     }
     // App Facts (E)
     function ctBuildE(d) {
-      var bar = function (v, M) { return v ? Math.max(4, Math.round(Math.log10(v + 1) / Math.log10(M + 1) * 100)) : 0; };
+      var bar = function (v, M) { return v ? Math.min(100, Math.max(4, Math.round(Math.log10(v + 1) / Math.log10(M + 1) * 100))) : 0; };
       var r = function (l, v, meter) { return '<div class="ct-fr"><b>' + l + '</b><span>' + v + '</span>' + meter + '</div>'; };
       var mt = function (v, M) { return v == null ? '<span class="ct-meter ct-none"></span>' : '<span class="ct-meter"><span class="ct-mi" style="width:' + bar(v, M) + '%"></span></span>'; };
       return '<div class="ct-h"><div class="ct-est' + (d.st ? ctStc(d) : '') + '">' + (d.st ? ctBtxt(d.st, d) : '') + '</div>' + ctIco(72) + ctNm2(d) +
         '<div class="ct-serv">' + ctKind(d) + '<span class="ct-sv">Serving: 1 ' + (d.plug ? 'plugin' : 'container') + '</span>' + ctFlags(d) + '</div></div>' +
         '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
-        '<div class="ct-f"><div class="ct-hd"><span>Amount</span><span>vs. top app</span></div>' + r('Stars', ctNil(d.vS), mt(d.s, 40265)) + r(d.Noun, ctNil(d.vD), mt(d.dl, 106570901)) +
+        '<div class="ct-f"><div class="ct-hd"><span>Amount</span><span>vs. top app</span></div>' + r('Stars', ctNil(d.vS), mt(d.s, topStars)) + r(d.Noun, ctNil(d.vD), mt(d.dl, topPulls)) +
         r('Updated', ctNil(d.vU), '<span class="ct-meter ct-nil"></span>') + r('Added', ctNil(d.vA), '<span class="ct-meter ct-nil"></span>') + '</div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
@@ -9014,21 +9136,28 @@ echo json_encode(['error' => 'method not allowed']);
     function ctBadge(l, v, c) { return '<span class="ct-sb"><i>' + l + '</i><b class="' + c + '">' + ctEsc(v) + '</b></span>'; }
     function ctBuildG(d) {
       var a = d.a, rp = String(a.rp || ''), sl = rp.indexOf('/');
-      var own = sl > 0 ? rp.slice(0, sl) : d.au, rn = sl > 0 ? rp.slice(sl + 1) : '';
-      var path = own ? ctEsc(own) + (rn ? ' / ' + ctEsc(rn) : '') : CT_NIL;
-      var tag = d.st ? '<span class="ct-gst' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '';
+      // The top line is the repository's owner, as on GitHub; the repo name
+      // has its own line beside the repo facts, so neither is cut short.
+      // Without a repo it names the kind of app: the maintainer already has
+      // a row of their own.
+      var own = sl > 0 ? rp.slice(0, sl) : '', rn = sl > 0 ? rp.slice(sl + 1) : '';
+      var path = own ? ctEsc(own) : (d.plug ? 'Plugin' : 'Docker');
+      var repoLn = rn ? '<span class="ct-grepo" title="' + ctEsc(rp) + '">' + ctOct('repo') + '<em>' + ctEsc(rn) + '</em></span>' : '';
+      var gw = { 'new': 'New', upd: 'Updated', hot: 'Trending', rise: 'Rising' }[d.st];
+      // the word alone: the card's own stats already carry the date
+      var tag = d.st ? '<span class="ct-gst' + ctStc(d) + '" title="' + ctEsc(gw + ' ' + ctStFact(d.st, d)) + '">' + gw + '</span>' : '';
       var bd = (d.plug && a.vr ? ctBadge('version', a.vr, 'ct-sb-v') : '') +
         (d.vD != null ? ctBadge(d.noun, d.vD, 'ct-sb-d') : '') +
         (d.vS != null ? ctBadge('stars', d.vS, 'ct-sb-s') : '') +
         (a.mv ? ctBadge('unraid', a.mv + '+', 'ct-sb-u') : '');
-      var rr = a.fk != null
+      var rr = repoLn + (a.fk != null
         ? '<span title="Open issues and pull requests">' + ctOct('issue') + '<b>' + fmt(a.oi) + '</b> Open</span>' +
           '<span>' + ctOct('fork') + '<b>' + fmt(a.fk) + '</b> ' + (a.fk === 1 ? 'Fork' : 'Forks') + '</span>' +
           '<span>' + ctOct('law') + (a.li ? ctEsc(a.li) : 'No license') + '</span>'
-        : '<span class="ct-gnil">' + (rp ? 'No repo details yet' : 'No GitHub repo listed') + '</span>';
+        : '<span class="ct-gnil">' + (rp ? 'No repo details yet' : 'No GitHub repo listed') + '</span>');
       var st = function (v, l) { return '<div><b>' + ctNil(v) + '</b><span>' + l + '</span></div>'; };
-      return '<div class="ct-h"><div class="ct-gh"><div class="ct-go">' + tag + '<span class="ct-t" title="' + (rp ? ctEsc(rp) : '') + '">' + path + '</span></div>' +
-        '<div class="ct-gn"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div></div>' + ctIco(46) + '</div>' +
+      return '<div class="ct-h"><div class="ct-gh"><div class="ct-go"><span class="ct-t" title="' + (rp ? ctEsc(rp) : '') + '">' + path + '</span></div>' +
+        '<div class="ct-gn"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span>' + tag + '</div></div>' + ctIco(46) + '</div>' +
         '<div class="ct-b">' + CT_DE + '</div>' +
         '<div class="ct-d"><div class="ct-sbs">' + bd + '</div><div class="ct-rr">' + rr + ctFlags(d) + '</div></div>' +
         '<div class="ct-f">' + ctWho(d) + ctCatl(d) + '<div class="ct-gs">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
@@ -9071,7 +9200,7 @@ echo json_encode(['error' => 'method not allowed']);
         '<div class="ct-scn"><span class="ct-neo" data-ctslot="neon"></span><div class="ct-stx"><div class="ct-st1"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>' +
         (sub ? '<div class="ct-st2">' + ctEsc(sub) + '</div>' : '') + '</div>' +
         (d.st ? '<span class="ct-sfl' + ctStc(d) + '">' + ctBtxt(d.st, d) + '</span>' : '') + '</div></div>' +
-        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d, '', ctFlags(d)) + '</div><div class="ct-d">' + CT_DE + '</div>' +
         '<div class="ct-f"><div class="ct-ss">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
@@ -9088,7 +9217,7 @@ echo json_encode(['error' => 'method not allowed']);
         '<div class="ct-mt"><span title="' + ctEsc(d.n) + '">' + ctEsc(d.n) + '</span></div>' +
         '<span class="ct-neo" data-ctslot="neon"></span>' +
         '<div class="ct-mbt"><span class="ct-mv">' + ctEsc(sub) + '</span>' + ctCrab('ct-cm') + '</div></div></div>' +
-        '<div class="ct-b">' + ctWho(d) + ctCatl(d) + '</div><div class="ct-d">' + CT_DE + '</div>' +
+        '<div class="ct-b">' + ctWho(d) + ctCatl(d, '', ctFlags(d)) + '</div><div class="ct-d">' + CT_DE + '</div>' +
         '<div class="ct-f"><div class="ct-ss">' + st(d.vS, 'Stars') + st(d.vD, d.Noun) + st(d.vU, 'Updated') + st(d.vA, 'Added') + '</div></div>' +
         '<div class="ct-x">' + CT_BTNS + '</div>';
     }
@@ -9824,7 +9953,9 @@ echo json_encode(['error' => 'method not allowed']);
       var l = (mx + mn) / 2, sat = c ? c / (1 - Math.abs(2 * l - 1)) : 0;
       var inRange = l >= .5 && l <= .65 && (!c || sat >= .6);
       if (c) sat = Math.max(sat, .6);
-      var p1 = inRange ? null : ctHsl(h, sat, Math.min(.65, Math.max(.5, l)));
+      var l1 = Math.min(.65, Math.max(.5, l)), p1 = inRange ? null : ctHsl(h, sat, l1);
+      // a purple or blue tube is lightened until it reads on the night sky
+      while (ctWcag(p1 || ctRgb('#' + cardAccent), [11, 26, 51]) < 4.7 && l1 < .85) { l1 += .02; p1 = ctHsl(h, sat, l1); }
       var p2 = ctHsl(h, sat, .8), p3 = ctHsl(h, sat, .3);
       return [p1 ? 'rgb(' + p1.join(',') + ')' : '#' + cardAccent, 'rgb(' + p2.join(',') + ')', 'rgb(' + p3.join(',') + ')'];
     }
@@ -10139,7 +10270,7 @@ echo json_encode(['error' => 'method not allowed']);
       // before it is ever cut. Every card steps down together: all reads,
       // then all writes, so a page of cards costs one layout a step, not
       // one a card a step.
-      ctShrink(root.querySelectorAll('.asga-ct .ct-gn > span'), .7, .5, function (e) { return e.scrollWidth > e.clientWidth + 1; }, 'clientWidth');
+      ctShrink(root.querySelectorAll('.asga-ct .ct-gn > span:first-child'), .7, .5, function (e) { return e.scrollWidth > e.clientWidth; }, 'clientWidth');
       ctShrink(root.querySelectorAll('.asga-ct :is(.ct-st1, .ct-mt) > span'), .65, 1, function (e) { return e.scrollHeight > e.clientHeight + 3; }, 'clientHeight');
       // Its badges stay on one line too: a badge that would be cut by the
       // card's edge is hidden whole, from the right, rather than half shown.
@@ -10237,7 +10368,8 @@ echo json_encode(['error' => 'method not allowed']);
       var upd = appUpdate(a);
       if (upd) {
         // An update is waiting: Update takes Installed's (or Edit's) place,
-        // filled like Install because it is again the thing the card is for.
+        // filled like Install because it is again the thing the card is for,
+        // in the update color the Updated label wears.
         var upBtn = mkBtn('Update', 'asga-appupd');
         upBtn.title = upd.kind === 'plugin' ? 'Install the new version of this plugin' : 'Pull the new image and recreate ' + upd.target.split('*').join(', ');
         tile.setAttribute('data-updkind', upd.kind);
@@ -10272,7 +10404,8 @@ echo json_encode(['error' => 'method not allowed']);
         for (var bi = 0; bi < btns.children.length; bi++) {
           var bn = btns.children[bi];
           bn.classList.add('ct-btn');
-          if (bn.classList.contains('asga-install') || bn.classList.contains('asga-appupd')) bn.classList.add('ct-go');
+          if (bn.classList.contains('asga-install')) bn.classList.add('ct-go');
+          if (bn.classList.contains('asga-appupd')) bn.classList.add('ct-up');
           if (bn.classList.contains('asga-btn-installed') || bn.classList.contains('asga-edit')) bn.classList.add('ct-done');
         }
       }
@@ -10904,9 +11037,22 @@ echo json_encode(['error' => 'method not allowed']);
     // ("Installed Apps"), by pulling the grid up under the search band. Only
     // ever closes a gap; a heading already level with or above the item is
     // left alone.
+    // Letters carry their own side space (an A almost none, a P a lot), so the
+    // heading is placed by its first letter's ink: 2px inside the left edge the
+    // search box and the cards share, whatever the word, font or theme.
+    var headCtx = null;
+    function alignHeadInk(title) {
+      if (!title || !title.textContent) return;
+      var cs = getComputedStyle(title);
+      headCtx = headCtx || document.createElement('canvas').getContext('2d');
+      headCtx.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      var m = headCtx.measureText(title.textContent.charAt(0));
+      if (typeof m.actualBoundingBoxLeft === 'number') title.style.marginLeft = (2 + m.actualBoundingBoxLeft).toFixed(2) + 'px';
+    }
     function alignHeading() {
       var view = document.getElementById('asga-view');
       var title = document.querySelector('#asga-count .asga-count-title');
+      alignHeadInk(title);
       // Measured only at the top of the page, since the band and the menu are
       // sticky and their rects stop being flow positions once scrolled. A
       // resize while scrolled keeps the offset from the last measurement.
@@ -12786,7 +12932,7 @@ echo json_encode(['error' => 'method not allowed']);
         function () {
           try { window.ca_pluginUpdateInstall('modern.appstore.plg'); } catch (e) {}
         },
-        { title: 'Update Available', ok: 'Update' }
+        { title: 'Update Available', ok: 'Update', okClass: 'asga-modal-upd' }
       );
     }
 
@@ -12882,7 +13028,7 @@ echo json_encode(['error' => 'method not allowed']);
     // hugs its longest entry and the content column's left padding takes up
     // the difference. Only while the two sit side by side; on a narrow window
     // CA stacks or hides the menu and its own layout stands.
-    var menuGapRaf = 0;
+    var menuGapRaf = 0, menuLate = false;
     function alignMenuGap() {
       if (menuGapRaf) return;
       menuGapRaf = requestAnimationFrame(function () {
@@ -12943,7 +13089,14 @@ echo json_encode(['error' => 'method not allowed']);
         // a styled menu is a panel whose top edge sits level with the search
         // box's; the plain menu keeps Home on the search box's line
         var sb = document.getElementById('searchBox');
-        if (document.body.hasAttribute('data-asga-menu') && sb && sb.getBoundingClientRect().height) {
+        // The search band is sticky, so once the page is scrolled its rect is
+        // not where the menu should start: a theme picked from half way down
+        // used to push the menu that far down the page. The offset is left as
+        // it was and measured again on the way back to the top.
+        menuLate = window.scrollY !== 0;
+        if (menuLate) {
+          // measured at the top
+        } else if (document.body.hasAttribute('data-asga-menu') && sb && sb.getBoundingClientRect().height) {
           var d = sb.getBoundingClientRect().top - menu.getBoundingClientRect().top;
           if (Math.abs(d) >= 0.5) menu.style.setProperty('margin-top', 'calc(' + getComputedStyle(menu).marginTop + ' + ' + d.toFixed(1) + 'px)', 'important');
           // and its first label (Home) sits on the search box's text line
@@ -13043,13 +13196,14 @@ echo json_encode(['error' => 'method not allowed']);
       for (var k = 0; k < 3; k++) {
         var bb = band.getBoundingClientRect(), cs = getComputedStyle(band);
         var dl = bb.left - l, dr = rr - bb.right;
-        if (Math.abs(dl) < 1 && Math.abs(dr) < 1) break;
+        if (Math.abs(dl) < .1 && Math.abs(dr) < .1) break;
         // CA and the store's own sheet both set this margin !important
-        band.style.setProperty('margin-left', ((parseFloat(cs.marginLeft) || 0) - dl).toFixed(1) + 'px', 'important');
-        band.style.setProperty('margin-right', ((parseFloat(cs.marginRight) || 0) - dr).toFixed(1) + 'px', 'important');
+        band.style.setProperty('margin-left', ((parseFloat(cs.marginLeft) || 0) - dl).toFixed(2) + 'px', 'important');
+        band.style.setProperty('margin-right', ((parseFloat(cs.marginRight) || 0) - dr).toFixed(2) + 'px', 'important');
       }
     }
     window.addEventListener('resize', alignMenuGap);
+    window.addEventListener('scroll', function () { if (menuLate && window.scrollY === 0) alignMenuGap(); }, { passive: true });
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(alignMenuGap);
     // A menu label changes width when a font arrives, the theme's caps go on,
     // or CA fills in its category list; each one has to re-fit the column.
@@ -13752,7 +13906,7 @@ html.asga-pre:not(.asga-ready) #asga-boot {
   box-shadow: 0 8px 28px rgba(0, 0, 0, 0.28); text-align: center;
 }
 #asga-boot .asga-boot-spin { width: 34px; height: 34px; margin-bottom: 10px; border-radius: 50%;
-  border: 3px solid rgba(255, 140, 47, 0.25); border-top-color: #ff8c2f;
+  border: 3px solid color-mix(in srgb, var(--asga-ui, #ff8c2f) 25%, transparent); border-top-color: var(--asga-ui-t, #ff8c2f);
   animation: asga-rotate 0.8s linear infinite; }
 #asga-boot .asga-boot-title { font-size: 1.5rem; font-weight: 700; }
 #asga-boot .asga-boot-sub { font-size: 1.2rem; line-height: 1.4; opacity: 0.7; }
@@ -13825,15 +13979,15 @@ html:not(.Theme--legacyOS) .asga-settings {
   background: rgba(127, 127, 127, 0.08);
   color: inherit; text-decoration: none; opacity: 0.8;
 }
-html:not(.Theme--legacyOS) .asga-settings:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); opacity: 1; }
-html:not(.Theme--legacyOS) .asga-settings:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+html:not(.Theme--legacyOS) .asga-settings:hover { border-color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); opacity: 1; }
+html:not(.Theme--legacyOS) .asga-settings:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 1px; }
 /* Update glyph: the gear's other neighbour, one box-plus-gap in from it. 66px
    is the gear's own 22px inset, plus the gear's 36px box, plus an 8px gap
    (22 + 36 + 8 = 66), the same arithmetic the help button used before this
    icon took its old spot and pushed it one slot further out. This box is
    drawn only when the installed version is behind the published one
    (checkForUpdate() in inject.js un-hides it), which is why it can carry
-   the accent at rest while the help and settings glyphs on either side of
+   the update color at rest while the help and settings glyphs on either side of
    it stay muted until hovered. */
 html:not(.Theme--legacyOS) .asga-update {
   position: absolute; right: 66px; top: 31px; transform: translateY(-50%); margin: 0;
@@ -13842,10 +13996,10 @@ html:not(.Theme--legacyOS) .asga-update {
   border: 1px solid rgba(127, 127, 127, 0.3);
   border-radius: 8px;
   background: rgba(127, 127, 127, 0.08);
-  color: #ff8c2f; text-decoration: none; opacity: 1;
+  color: var(--asga-ch-upd, #58a6ff); text-decoration: none; opacity: 1;
 }
-html:not(.Theme--legacyOS) .asga-update:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); }
-html:not(.Theme--legacyOS) .asga-update:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+html:not(.Theme--legacyOS) .asga-update:hover { border-color: var(--asga-ch-upd, #58a6ff); background: color-mix(in srgb, var(--asga-ch-upd, #58a6ff) 14%, transparent); }
+html:not(.Theme--legacyOS) .asga-update:focus-visible { outline: 2px solid var(--asga-ch-upd, #58a6ff); outline-offset: 1px; }
 /* Help / About button: the gear's twin, now two boxes-plus-gaps to its left
    instead of one, since the update glyph took the nearer slot. 110px is the
    gear's own 22px inset, plus the gear's and the update glyph's 36px boxes,
@@ -13867,8 +14021,8 @@ html:not(.Theme--legacyOS) .asga-help {
   background: rgba(127, 127, 127, 0.08);
   color: inherit; cursor: pointer; opacity: 0.8;
 }
-html:not(.Theme--legacyOS) .asga-help:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); opacity: 1; }
-html:not(.Theme--legacyOS) .asga-help:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+html:not(.Theme--legacyOS) .asga-help:hover { border-color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); opacity: 1; }
+html:not(.Theme--legacyOS) .asga-help:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 1px; }
 /* 7.1 keeps its inline row, so the help button just precedes the gear in flow,
    at the same 26px size the gear itself uses there. */
 html.Theme--legacyOS .asga-help {
@@ -13887,7 +14041,7 @@ html.Theme--legacyOS .asga-help:hover { opacity: 1; }
 html.Theme--legacyOS .asga-update {
   display: none; align-items: center; justify-content: center;
   width: 26px; height: 26px; margin-left: 10px;
-  color: #ff8c2f; text-decoration: none; opacity: 1;
+  color: var(--asga-ch-upd, #58a6ff); text-decoration: none; opacity: 1;
 }
 /* The glyph is drawn only when checkForUpdate() has found a newer version and
    marked the bar, and the help button steps out by one icon at the same
@@ -13921,7 +14075,7 @@ html.Theme--legacyOS .asga-bar.asga-has-update .asga-update { display: inline-fl
   width: auto; min-width: 170px; max-width: 260px;
 }
 /* same muted treatment as the count line under the heading */
-.asga-updated { font-size: 1.05rem; opacity: 0.55; white-space: nowrap; }
+.asga-updated { font-size: 1.05rem; opacity: 1; white-space: nowrap; }
 .asga-refreshlink { cursor: pointer; opacity: 0.8; font-size: 1.4rem; text-decoration: none; color: inherit; }
 .asga-refreshlink:hover { opacity: 1; }
 
@@ -13933,7 +14087,7 @@ html.Theme--legacyOS .asga-bar.asga-has-update .asga-update { display: inline-fl
   border-radius: 8px; min-width: 170px; overflow: hidden; box-shadow: 0 6px 18px rgba(0,0,0,0.45);
 }
 .asga-refitem { display: block; padding: 9px 14px; font-size: 1.15rem; white-space: nowrap; cursor: pointer; }
-.asga-refitem:hover { background: rgba(255,140,47,0.18); }
+.asga-refitem:hover { background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 18%, transparent); }
 
 /* Drawer shell: a right-edge slide-in panel with a backdrop, a sticky header
    (title + close) and a scrollable body. Shared by the About panel (opened by
@@ -14016,9 +14170,9 @@ body.asga-drawer-open { overflow: hidden; }
   font-weight: normal; cursor: pointer;
 }
 :root .asga-drawer-close:hover,
-:root .asga-drawer-action:hover { opacity: 1; border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); }
+:root .asga-drawer-action:hover { opacity: 1; border-color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); }
 :root .asga-drawer-close:focus-visible,
-:root .asga-drawer-action:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+:root .asga-drawer-action:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 1px; }
 /* The check-for-updates header button spins its icon while runUpdateCheck()
    (inject.js) is waiting on an answer. It is the only thing on screen that
    moves while the check runs, so it has to be the thing that says the check
@@ -14034,10 +14188,10 @@ body.asga-drawer-open { overflow: hidden; }
 /* Same type size and weight as the version line above it, just without that
    line's opacity: 0.7 dimming, since this one only ever renders when
    checkForUpdate() (inject.js) has found the installed version behind the
-   published one, the same fact that lets the toolbar glyph carry the accent
-   at rest while its muted neighbours wait for a hover. The 6px top margin
+   published one, the same fact that lets the toolbar glyph carry the update
+   color at rest while its muted neighbours wait for a hover. The 6px top margin
    keeps it reading as this panel's second line rather than a new block. */
-.asga-about-update { font-size: 1.2rem; color: #ff8c2f; margin: 6px 0 0; }
+.asga-about-update { font-size: 1.2rem; color: var(--asga-upd-t, #58a6ff); margin: 6px 0 0; }
 /* What runUpdateCheck's header button left behind ("Checking...", an
    up-to-date confirmation, a failure), reading as a plain line under the
    version rather than the inline span it used to be beside a button that no
@@ -14047,18 +14201,18 @@ body.asga-drawer-open { overflow: hidden; }
 .asga-about-section { margin-top: 22px; }
 .asga-about-heading {
   margin: 0 0 8px; font-size: 1.1rem; font-weight: 700;
-  text-transform: uppercase; letter-spacing: 0.06em; color: #ff8c2f;
+  text-transform: uppercase; letter-spacing: 0.06em; color: var(--asga-ui-t, #ff8c2f);
 }
 .asga-about-section p { margin: 0 0 8px; font-size: 1.3rem; line-height: 1.5; }
 .asga-about-section p:last-child { margin-bottom: 0; }
 .asga-about-muted { opacity: 0.65; font-size: 1.3rem; }
 /* each changelog entry: its version heading in the accent colour, then its
    bullets as a plain list */
-.asga-about-entry-version { margin-top: 14px; font-size: 1.2rem; font-weight: 700; color: #ff8c2f; }
+.asga-about-entry-version { margin-top: 14px; font-size: 1.2rem; font-weight: 700; color: var(--asga-ui-t, #ff8c2f); }
 .asga-about-entry-version:first-child { margin-top: 0; }
 .asga-about-entry-list { margin: 6px 0 0; padding-left: 18px; font-size: 1.3rem; line-height: 1.5; }
 .asga-about-entry-list li { margin: 0 0 4px; }
-.asga-about-link { display: inline-block; margin-top: 24px; font-size: 1.3rem; color: #ff8c2f; text-decoration: underline; }
+.asga-about-link { display: inline-block; margin-top: 24px; font-size: 1.3rem; color: var(--asga-ui-t, #ff8c2f); text-decoration: underline; }
 
 /* ---- Settings panel content: the gear opens this into the same drawer
    shell above. The page it mirrors (Settings, Utilities, Unraid Modern App
@@ -14107,10 +14261,10 @@ body.asga-drawer-open { overflow: hidden; }
   content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.35); transition: transform .15s ease;
 }
-.asga-switch[aria-checked="true"] { background: #ff8c2f !important; border-color: #ff8c2f !important; }
-.asga-switch[aria-checked="true"]::after { transform: translateX(18px); }
-.asga-switch:hover { border-color: #ff8c2f !important; }
-.asga-switch:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-switch[aria-checked="true"] { background: var(--asga-ui, #ff8c2f) !important; border-color: var(--asga-ui-e, #ff8c2f) !important; }
+.asga-switch[aria-checked="true"]::after { transform: translateX(18px); background: var(--asga-ui-knob, #fff); }
+.asga-switch:hover { border-color: var(--asga-ui-t, #ff8c2f) !important; }
+.asga-switch:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .asga-switch, .asga-switch::after { transition: none; } }
 .asga-settings-foot { flex: none; padding: 10px 20px 12px; border-top: 1px solid rgba(127, 127, 127, 0.3); background: var(--background-color, #1c1c1c); }
 /* Card theme: the design and, for the medal designs, its corner label */
@@ -14120,7 +14274,7 @@ body.asga-drawer-open { overflow: hidden; }
 .asga-settings-field:first-child { margin-top: 4px; }
 .asga-settings-label {
   display: block; margin-bottom: 6px; font-size: 1.1rem; font-weight: 700;
-  text-transform: uppercase; letter-spacing: 0.04em; color: #ff8c2f;
+  text-transform: uppercase; letter-spacing: 0.04em; color: var(--asga-ui-t, #ff8c2f);
 }
 .asga-settings-select,
 .asga-settings-input {
@@ -14136,8 +14290,10 @@ body.asga-drawer-open { overflow: hidden; }
 }
 .asga-settings-select:focus,
 .asga-settings-input:focus {
-  border-color: #ff8c2f; outline: none; box-shadow: 0 0 0 1px rgba(255, 140, 47, 0.35);
+  border-color: var(--asga-ui-t, #ff8c2f); outline: none; box-shadow: 0 0 0 1px color-mix(in srgb, var(--asga-ui, #ff8c2f) 35%, transparent);
 }
+/* the masked token is the field's own text, not a link */
+.asga-settings-input::placeholder { color: color-mix(in srgb, var(--text-color, #f2f2f2) 68%, transparent) !important; opacity: 1; }
 /* same dark-list treatment the toolbar's own sort dropdown gets, so this
    select doesn't paint as a light system menu on the dark themes */
 body.dark .asga-settings-select { color-scheme: dark; }
@@ -14189,8 +14345,8 @@ body.dark .asga-settings-select { color-scheme: dark; }
   background-size: 4px 6px, 4px 6px !important;
   background-repeat: no-repeat !important;
 }
-.asga-settings-selectbtn:hover { border-color: #ff8c2f !important; background-color: rgba(255, 140, 47, 0.14) !important; }
-.asga-settings-selectbtn:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+.asga-settings-selectbtn:hover { border-color: var(--asga-ui-t, #ff8c2f) !important; background-color: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent) !important; }
+.asga-settings-selectbtn:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 1px; }
 /* Clear token is a small link-like control next to the password field, not a
    form button, so every property Unraid's global button rule sets is reset
    here, the same way .asga-drawer-close resets it above. */
@@ -14198,7 +14354,7 @@ body.dark .asga-settings-select { color-scheme: dark; }
 .asga-settings-clearbtn {
   display: inline; min-width: 0 !important; width: auto !important; height: auto !important;
   margin: 0 !important; padding: 0 !important; border: none !important;
-  background: none !important; color: #ff8c2f; text-transform: none !important;
+  background: none !important; color: var(--asga-ui-t, #ff8c2f) !important; text-transform: none !important;
   letter-spacing: normal; font-weight: normal; font-size: 1.05rem;
   text-decoration: underline; cursor: pointer;
 }
@@ -14219,11 +14375,11 @@ body.dark .asga-settings-select { color-scheme: dark; }
   text-transform: none; letter-spacing: normal; cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.asga-settings-foot .asga-settings-refreshbtn:hover, .asga-settings-help .asga-settings-helpbtn:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); color: inherit; }
-.asga-settings-foot .asga-settings-apply { border-color: #ff8c2f; background: #ff8c2f; color: #17140f; }
-.asga-settings-foot .asga-settings-apply:hover { border-color: #ffa057; background: #ffa057; color: #17140f; }
+.asga-settings-foot .asga-settings-refreshbtn:hover, .asga-settings-help .asga-settings-helpbtn:hover { border-color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); color: inherit; }
+.asga-settings-foot .asga-settings-apply { border-color: var(--asga-ui-e, #ff8c2f); background: var(--asga-ui, #ff8c2f); color: var(--asga-ui-ink, #17140f); }
+.asga-settings-foot .asga-settings-apply:hover { border-color: color-mix(in srgb, var(--asga-ui, #ff8c2f) 82%, #fff); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 82%, #fff); color: var(--asga-ui-ink, #17140f); }
 .asga-settings-foot .asga-settings-apply:focus-visible,
-.asga-settings-foot .asga-settings-refreshbtn:focus-visible, .asga-settings-help .asga-settings-helpbtn:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-settings-foot .asga-settings-refreshbtn:focus-visible, .asga-settings-help .asga-settings-helpbtn:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 2px; }
 .asga-settings-foot .asga-settings-apply:disabled,
 .asga-settings-foot .asga-settings-refreshbtn:disabled, .asga-settings-help .asga-settings-helpbtn:disabled { opacity: 0.5; cursor: default; }
 .asga-settings-status { flex: 1 1 100%; order: -1; font-size: 1.1rem; opacity: 0.7; }
@@ -14240,21 +14396,26 @@ body.dark .asga-settings-select { color-scheme: dark; }
   position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%;
   background: #fff; transition: transform 0.15s ease;
 }
-.asga-toggle input:checked + .asga-toggle-track { background: #ff8c2f; }
-.asga-toggle input:checked + .asga-toggle-track .asga-toggle-knob { transform: translateX(18px); }
+.asga-toggle input:checked + .asga-toggle-track { background: var(--asga-ui, #ff8c2f); }
+.asga-toggle input:checked + .asga-toggle-track .asga-toggle-knob { transform: translateX(18px); background: var(--asga-ui-knob, #fff); }
 .asga-toggle-lbl { white-space: nowrap; }
 
 /* ---- our grid ---- */
 #asga-view { margin: 6px 10px 40px; }
-/* no left margin: the heading shares the cards' and the pager's left edge */
+/* no left margin: the heading shares the search box's and the cards' left
+   edge. alignHeadInk() then sets its first letter 2px inside that edge, as
+   the box's corner curves away and a letter flush with it looks hung out. */
 .asga-count { margin: 6px 2px 16px 0; }
+/* CA makes the content column a scroll box; the heading is pulled up level
+   with the menu, past that box's top, which cut the tops off its letters */
+body.asga-active .mainArea { overflow: visible !important; min-width: 0; }
 .asga-count-title { font-size: 1.6rem; font-weight: 700; color: var(--text-color, inherit); }
-.asga-count-sub { font-size: 1.05rem; opacity: 0.55; }
+.asga-count-sub { font-size: 1.05rem; opacity: 0.8; }
 .asga-empty { grid-column: 1 / -1; padding: 80px 8px; font-size: 1.3rem; opacity: 0.7; text-align: center; }
 /* the wheel shown while CA is still downloading its catalog; the same rotation
    drives the toolbar's refresh icon while a page rescan is in flight */
 .asga-empty-spin { width: 34px; height: 34px; margin: 0 auto 16px; border-radius: 50%;
-  border: 3px solid rgba(255,140,47,0.25); border-top-color: #ff8c2f;
+  border: 3px solid color-mix(in srgb, var(--asga-ui, #ff8c2f) 25%, transparent); border-top-color: var(--asga-ui-t, #ff8c2f);
   animation: asga-rotate 0.8s linear infinite; }
 @keyframes asga-rotate { to { transform: rotate(360deg); } }
 .asga-refreshlink.asga-spinning { display: inline-block; animation: asga-rotate 0.8s linear infinite; opacity: 1; }
@@ -14619,7 +14780,7 @@ body.asga-active {
   white-space: nowrap;
 }
 .asga-flag-official {
-  color: #6ac47f; background: rgba(106, 196, 127, 0.14); border-color: rgba(106, 196, 127, 0.35);
+  color: #8ed9a0; background: rgba(106, 196, 127, 0.14); border-color: rgba(106, 196, 127, 0.35);
 }
 /* Unraid's own orange, the one place the accent names a fact rather than a
    control, because the brand colour is what says Unraid. */
@@ -14627,7 +14788,7 @@ body.asga-active {
   color: #ff8c2f; background: rgba(255, 140, 47, 0.14); border-color: rgba(255, 140, 47, 0.35);
 }
 .asga-flag-beta {
-  color: #f0a500; background: rgba(240, 165, 0, 0.14); border-color: rgba(240, 165, 0, 0.35);
+  color: #ffc04d; background: rgba(240, 165, 0, 0.14); border-color: rgba(240, 165, 0, 0.35);
 }
 /* 114 apps hand their container elevated access to the host, and Community
    Applications carries a moderator comment on only 273 templates out of the
@@ -14635,13 +14796,13 @@ body.asga-active {
    reader would see before landing here. Same amber as Beta: both are a
    caution about the template rather than a fact about the app's identity. */
 .asga-flag-priv {
-  color: #f0a500; background: rgba(240, 165, 0, 0.14); border-color: rgba(240, 165, 0, 0.35);
+  color: #ffc04d; background: rgba(240, 165, 0, 0.14); border-color: rgba(240, 165, 0, 0.35);
 }
 /* The one red on the card, and it means exactly what the old note said:
    this template cannot be installed on this Unraid version. Same red as
    the Docker-down note so the two reasons read as the same kind of fact. */
 .asga-flag-xc {
-  color: #e05c4a; background: rgba(224, 92, 74, 0.14); border-color: rgba(224, 92, 74, 0.35);
+  color: #ff9d8f; background: rgba(224, 92, 74, 0.14); border-color: rgba(224, 92, 74, 0.35);
 }
 /* Docker's own brand blue, which is why it is allowed to sit alongside this
    card's own palette: it names a real external mark, not a second in-house
@@ -14661,7 +14822,7 @@ body.asga-active {
    itself, so a search never puts a sentence on a card that the app did not
    write. Marking happens in place, so a matched result occupies the same
    description slot as every other card and grows no band of its own. */
-.asga-hit { color: #ff8c2f; font-weight: 600; font-style: normal; }
+.asga-hit { color: var(--asga-ui-t, #ff8c2f); font-weight: 600; font-style: normal; }
 
 /* Three lines, holding the blurb's first two sentences. The clamp is what
    keeps the button rows aligned, and it is also what ends a second sentence
@@ -14785,11 +14946,14 @@ body.asga-active {
 /* Install is the one thing a card is for, so it is the one button that is
    filled rather than outlined. The fill is the accent this project already
    uses for every interactive surface, not a second primary colour. */
-.asga-btn.asga-install, .asga-btn.asga-appupd {
+.asga-btn.asga-install {
   border-color: var(--asga-card-accent, #ff8c2f); background: var(--asga-card-accent, #ff8c2f);
   color: var(--asga-card-accent-ink, #17140f); font-weight: 700;
 }
-.asga-btn.asga-install:hover, .asga-btn.asga-appupd:hover { background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 82%, #fff); border-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 82%, #fff); }
+.asga-btn.asga-install:hover { background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 82%, #fff); border-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 82%, #fff); }
+/* Update wears the update color, the same one the Updated label wears */
+.asga-btn.asga-appupd { border-color: var(--asga-st-upd, #1f6feb); background: var(--asga-st-upd, #1f6feb); color: var(--asga-st-upd-ink, #fff); font-weight: 700; }
+.asga-btn.asga-appupd:hover { background: color-mix(in srgb, var(--asga-st-upd, #1f6feb) 86%, #000); border-color: color-mix(in srgb, var(--asga-st-upd, #1f6feb) 86%, #000); }
 /* #6ac47f is this project's one positive semantic colour. It means a state the
    server is already in, and the pinned button wears it. It is the only hue
    besides the accent that carries meaning, and it never competes with the
@@ -14811,16 +14975,13 @@ body.asga-active {
 .asga-btn.asga-edit:hover {
   background: rgba(106, 196, 127, 0.22); border-color: rgba(106, 196, 127, 0.55);
 }
-/* Installed is the one button on the card with nothing to do, so it is the
-   one drawn grey: the plain pill dimmed, no accent on hover. It used to share
-   the pinned green, which made the one card a reader cannot install look like
-   the one card reporting good news. It is also the one pill that does
+/* Installed reports a state, so it wears the positive green as an outline with
+   no fill, the look it has on every card theme. It is the one pill that does
    nothing when clicked: the arrow cursor and the dead hover say so before the
    click does, and tileClick() stops at it rather than opening the drawer
    behind it. */
 .asga-btn.asga-btn-installed {
-  color: color-mix(in srgb, var(--text-color, #f2f2f2) 48%, var(--background-color, #1d1b1b));
-  background: rgba(127, 127, 127, 0.06); border-color: rgba(127, 127, 127, 0.22);
+  color: #6ac47f; background: transparent; border-color: rgba(106, 196, 127, 0.55);
   font-weight: 600; cursor: default;
 }
 /* two classes beats the generic hover above at one, so these win the cascade
@@ -14833,8 +14994,9 @@ body.asga-active {
    pressed. Declared rather than left to the generic hover above, which would
    light it like a pill that does something. */
 .asga-btn.asga-btn-installed:hover {
-  background: rgba(127, 127, 127, 0.06); border-color: rgba(127, 127, 127, 0.22);
+  background: transparent; border-color: rgba(106, 196, 127, 0.55);
 }
+:is(html.Theme--white, html.Theme--azure) :is(.asga-btn.asga-btn-installed, .asga-btn.asga-edit, .asga-btn.asga-pinned) { color: #23743a; border-color: rgba(35, 116, 58, 0.55); }
 
 /* support dropdown */
 .asga-supmenu {
@@ -14843,13 +15005,17 @@ body.asga-active {
   border-radius: 6px; min-width: 120px; box-shadow: 0 4px 14px rgba(0,0,0,0.4); overflow: hidden;
 }
 .asga-suplink { display: block; padding: 7px 12px; font-size: 1rem; color: var(--text-color, inherit); text-decoration: none; }
-.asga-suplink:hover { background: rgba(255,140,47,0.16); }
+.asga-suplink:hover { background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 16%, transparent); }
 
 /* .asga-stat's own box (display/align-items/gap/white-space) is declared with
    the date spans above; font-weight is the one property that sets stats apart
    from dates. */
 .asga-stat-stars { color: #f0a500; }
 .asga-stat-dl { color: #4ab8c9; }
+/* the pale gold and teal wash out on a light page */
+:is(html.Theme--white, html.Theme--azure) .asga-stat-stars { color: #6b4700; }
+:is(html.Theme--white, html.Theme--azure) .asga-stat-dl { color: #0b5561; }
+:is(html.Theme--white, html.Theme--azure) :is(.asga-tile-rep .asga-ficon, .asga-tile-author .asga-bicon-line, .asga-tile-cat .asga-bicon-line) { color: #9a6a00; }
 
 /* pager */
 .asga-pager { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; align-items: center; margin: 22px 0 8px; }
@@ -14857,8 +15023,8 @@ body.asga-active {
   cursor: pointer; padding: 4px 10px; border-radius: 6px;
   border: 1px solid rgba(127,127,127,0.25); font-size: 1.05rem; color: var(--text-color, inherit); text-decoration: none;
 }
-.asga-page:hover { border-color: #ff8c2f; }
-.asga-page-cur { background: #ff8c2f; color: #fff; border-color: #ff8c2f; cursor: default; }
+.asga-page:hover { border-color: var(--asga-ui-t, #ff8c2f); }
+.asga-page-cur { background: var(--asga-ui, #ff8c2f); color: var(--asga-ui-ink, #17140f); border-color: var(--asga-ui-e, #ff8c2f); cursor: default; }
 .asga-page-off { opacity: 0.4; cursor: default; }
 .asga-dots { opacity: 0.5; padding: 0 2px; }
 
@@ -15035,8 +15201,8 @@ html:not(.Theme--legacyOS) body.asga-active #searchBox {
   padding: 0 12px; margin: 0; font-size: 1.3rem;
 }
 html:not(.Theme--legacyOS) body.asga-active #searchBox:focus {
-  border-color: #ff8c2f; outline: none;
-  box-shadow: 0 0 0 1px rgba(255, 140, 47, 0.35);
+  border-color: var(--asga-ui-t, #ff8c2f); outline: none;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--asga-ui, #ff8c2f) 35%, transparent);
 }
 html:not(.Theme--legacyOS) body.asga-active .searchSubmit {
   height: 36px; width: 40px; flex: none; justify-content: center; box-sizing: border-box;
@@ -15048,7 +15214,7 @@ html:not(.Theme--legacyOS) body.asga-active .searchSubmit {
   border-radius: 0 8px 8px 0;
   padding: 0; cursor: pointer;
 }
-html:not(.Theme--legacyOS) body.asga-active .searchSubmit:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); }
+html:not(.Theme--legacyOS) body.asga-active .searchSubmit:hover { border-color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); }
 /* The four right-hand controls above are pinned to the holder with absolute
    offsets measured for the wide layout, and the search box, sort control,
    refresh button and stamp sit in flow to their left. The row needs about
@@ -15157,7 +15323,7 @@ html:not(.Theme--legacyOS) body.asga-active .asga-sortsel {
   background-position: calc(100% - 12px), calc(100% - 8px);
   width: auto; min-width: 170px; max-width: 260px;
 }
-html:not(.Theme--legacyOS) body.asga-active .asga-sortsel:hover { border-color: #ff8c2f; }
+html:not(.Theme--legacyOS) body.asga-active .asga-sortsel:hover { border-color: var(--asga-ui-t, #ff8c2f); }
 /* The open list is native browser chrome: on the dark themes it painted as a
    light system list. color-scheme lets the browser draw it dark, and the
    options take the page's own colors. Unraid marks its dark themes with a
@@ -15208,8 +15374,16 @@ html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn {
   margin: 0 !important; padding: 0 30px 0 14px !important;
   overflow: hidden; text-overflow: ellipsis;
 }
-html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn:hover { border-color: #ff8c2f; }
-html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+/* On a phone the bar ends where the cards do: the sort control takes what the
+   label and the refresh button leave, instead of pushing the row past them. */
+@media (max-width: 480px) {
+  html:not(.Theme--legacyOS) body.asga-active #searchFilter { min-width: 0; max-width: calc(100vw - 34px - 2rem); }
+  html:not(.Theme--legacyOS) body.asga-active .asga-bar { min-width: 0; max-width: 100%; }
+  html:not(.Theme--legacyOS) body.asga-active .asga-sortwrap { min-width: 0; }
+  html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn { flex: 1 1 0; min-width: 0 !important; max-width: none; }
+}
+html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn:hover { border-color: var(--asga-ui-t, #ff8c2f); }
+html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 1px; }
 /* the open list: the refresh menu's surface, left-anchored under the button */
 .asga-sortmenu {
   left: 0; right: auto; top: 44px;
@@ -15251,11 +15425,11 @@ html:not(.Theme--legacyOS) body.asga-active .asga-sortbtn:focus-visible { outlin
 .asga-sortmenu-item { padding-left: 14px; }
 /* the current sort is named in the accent colour alone: a tick would push its
    label out of line with every other entry in the list */
-.asga-sortmenu-cur { color: #ff8c2f; }
+.asga-sortmenu-cur { color: var(--asga-ui-t, #ff8c2f); }
 /* an option the select has disabled: greyed, and clicks fall through to the
    menu, where pick() finds no item and does nothing */
 .asga-sortmenu-item.asga-sortmenu-off { opacity: 0.4; pointer-events: none; }
-html:not(.Theme--legacyOS) body.asga-active .asga-sortsel:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+html:not(.Theme--legacyOS) body.asga-active .asga-sortsel:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 1px; }
 html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink {
   display: inline-flex; align-items: center; justify-content: center;
   /* min-width as well as width: something in the host page collapses this
@@ -15266,8 +15440,8 @@ html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink {
   border: 1px solid rgba(127, 127, 127, 0.3);
   border-radius: 8px; opacity: 1; font-size: 1.5rem;
 }
-html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink:hover { border-color: #ff8c2f; background: rgba(255, 140, 47, 0.14); }
-html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 1px; }
+html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink:hover { border-color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); }
+html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 1px; }
 /* While a rescan spins the glyph, the box around it would visibly rotate too,
    so the frame drops away for the duration. */
 html:not(.Theme--legacyOS) body.asga-active .asga-refreshlink.asga-spinning { border-color: transparent; background: transparent; }
@@ -15369,10 +15543,10 @@ body.asga-active .caMenu .startupButton {
 }
 body.asga-active .caMenu .caMenuItem:hover,
 body.asga-active .caMenu .startupButton:hover {
-  background: rgba(255, 140, 47, 0.14); color: #ff8c2f;
+  background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); color: var(--asga-ui-t, #ff8c2f);
 }
 body.asga-active .caMenu .asga-menu-cur {
-  background: rgba(255, 140, 47, 0.18); color: #ff8c2f; font-weight: 600;
+  background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 18%, transparent); color: var(--asga-ui-t, #ff8c2f); font-weight: 600;
 }
 /* CA greys an entry it cannot offer (no favourite repo set). Keep it reading as
    unavailable instead of lighting up under the cursor like a live one. */
@@ -15417,7 +15591,7 @@ body.asga-active .sidenav {
   --asga-surface: rgba(127, 127, 127, 0.06);
   --asga-control: rgba(127, 127, 127, 0.08);
   --asga-cardline: rgba(127, 127, 127, 0.22);
-  --asga-accent: #ff8c2f;
+  --asga-accent: var(--asga-ui-t, #ff8c2f);
   background: var(--background-color, #1c1c1c);
   /* CA sets color: var(--sidebar-text) on this element, which is the pair for
      the canvas we just replaced. On the black theme the two happen to be the
@@ -15475,7 +15649,7 @@ body.asga-active #sidenavContent.asga-drawer-wait::before {
   content: ''; position: absolute; left: 50%; top: 50%;
   box-sizing: border-box;
   width: 60px; height: 60px; margin-left: -30px; margin-top: -47px;
-  border: 4px solid rgba(255, 140, 47, 0.22); border-top-color: #ff8c2f;
+  border: 4px solid color-mix(in srgb, var(--asga-ui, #ff8c2f) 22%, transparent); border-top-color: var(--asga-ui-t, #ff8c2f);
   border-radius: 50%; animation: asga-rotate 0.8s linear infinite;
 }
 body.asga-active #sidenavContent.asga-drawer-wait::after {
@@ -15527,7 +15701,7 @@ body.asga-active .asga-drawer-fail::before {
      the thing that was turning rather than appearing from nowhere */
   content: '!'; display: flex; align-items: center; justify-content: center;
   box-sizing: border-box; width: 48px; height: 48px; margin-bottom: 18px;
-  border: 3px solid rgba(255, 140, 47, 0.35); border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--asga-ui, #ff8c2f) 35%, transparent); border-radius: 50%;
   color: var(--asga-accent); font-size: 2.2rem; font-weight: 700; line-height: 1;
 }
 body.asga-active .asga-drawer-fail p { margin: 0; }
@@ -15552,14 +15726,14 @@ body.asga-active .asga-drawer-fail .asga-drawer-pill {
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 body.asga-active .asga-drawer-fail .asga-drawer-pill:hover {
-  border-color: var(--asga-accent) !important; background: rgba(255, 140, 47, 0.14) !important;
+  border-color: var(--asga-accent) !important; background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent) !important;
   color: var(--asga-accent) !important;
 }
 body.asga-active .asga-drawer-fail .asga-drawer-pill-lead {
-  border-color: var(--asga-accent) !important; background: rgba(255, 140, 47, 0.2) !important;
+  border-color: var(--asga-accent) !important; background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 20%, transparent) !important;
   color: var(--asga-accent) !important; font-weight: 600 !important;
 }
-body.asga-active .asga-drawer-fail .asga-drawer-pill-lead:hover { background: rgba(255, 140, 47, 0.28) !important; }
+body.asga-active .asga-drawer-fail .asga-drawer-pill-lead:hover { background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 28%, transparent) !important; }
 body.asga-active .asga-drawer-fail .asga-drawer-pill:focus-visible {
   outline: 2px solid var(--asga-accent); outline-offset: 2px;
 }
@@ -15669,7 +15843,7 @@ body.asga-active .asga-repo-drawer .popupInfo .appIconsPopUp {
 body.asga-active #sidenavContent .caButton * { color: inherit !important; text-decoration: none; }
 body.asga-active #sidenavContent .caButton:hover,
 body.asga-active .asga-repo-drawer .popupInfo .appIconsPopUp:hover {
-  border-color: var(--asga-accent); background: rgba(255, 140, 47, 0.14);
+  border-color: var(--asga-accent); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent);
   color: var(--asga-accent) !important;
 }
 /* the lead action (Install / Actions) wears the same pill as every other
@@ -15677,9 +15851,9 @@ body.asga-active .asga-repo-drawer .popupInfo .appIconsPopUp:hover {
    treatment the pinned/favourited state below uses. A solid accent slab is
    CA's own look, not this plugin's. */
 body.asga-active #sidenavContent .caButton.actionsPopup {
-  border-color: var(--asga-accent); background: rgba(255, 140, 47, 0.2); color: var(--asga-accent) !important; font-weight: 600;
+  border-color: var(--asga-accent); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 20%, transparent); color: var(--asga-accent) !important; font-weight: 600;
 }
-body.asga-active #sidenavContent .caButton.actionsPopup:hover { background: rgba(255, 140, 47, 0.28); color: var(--asga-accent) !important; }
+body.asga-active #sidenavContent .caButton.actionsPopup:hover { background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 28%, transparent); color: var(--asga-accent) !important; }
 /* toggled-on states: pinned app, favourited repo */
 /* Pinned and favourited are the same kind of fact the grid's own pinned button
    reports, so they wear the same positive colour rather than the accent. A
@@ -15733,7 +15907,7 @@ body.asga-active #sidenavContent .popUpClose.caButton::before {
   font-size: 1.5rem !important; line-height: 1;
 }
 body.asga-active #sidenavContent .popUpClose.caButton:hover {
-  opacity: 1; border-color: var(--asga-accent); background: rgba(255, 140, 47, 0.14);
+  opacity: 1; border-color: var(--asga-accent); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent);
   color: var(--asga-accent) !important;
 }
 
@@ -16283,7 +16457,7 @@ body.asga-active .appIconsPopUp {
   color: var(--asga-fg) !important; text-decoration: none;
 }
 body.asga-active .appIconsPopUp:hover {
-  border-color: var(--asga-accent); background: rgba(255, 140, 47, 0.14);
+  border-color: var(--asga-accent); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent);
   color: var(--asga-accent) !important;
 }
 /* The X mark, drawn rather than set in a font. CA renders each of these links
@@ -16404,8 +16578,8 @@ body.asga-active .dropdown-menu.dropdown-context li > a {
 body.asga-active .dropdown-menu.dropdown-context li > a:hover,
 body.asga-active .dropdown-menu.dropdown-context li > a:focus {
   background-image: none !important;
-  background-color: rgba(255, 140, 47, 0.14) !important;
-  color: #ff8c2f !important;
+  background-color: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent) !important;
+  color: var(--asga-ui-t, #ff8c2f) !important;
 }
 body.asga-active .dropdown-menu.dropdown-context .divider {
   background-color: rgba(127, 127, 127, 0.25) !important; border: 0 !important;
@@ -16436,7 +16610,7 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
   --asga-fg: var(--text-color, #f2f2f2);
   --asga-muted: color-mix(in srgb, var(--asga-fg) 70%, transparent);
   --asga-line: rgba(127, 127, 127, 0.25);
-  --asga-accent: #ff8c2f;
+  --asga-accent: var(--asga-ui-t, #ff8c2f);
   /* above the drawers (10060/10061): a confirm opened from inside one has
      to sit over its backdrop, or OK is unreachable */
   position: fixed; inset: 0; z-index: 10070;
@@ -16478,11 +16652,14 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
   text-transform: none; letter-spacing: normal; cursor: pointer;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
-.asga-modal .asga-modal-ok { border-color: #ff8c2f; background: #ff8c2f; color: #17140f; }
-.asga-modal .asga-modal-ok:hover { background: #ffa057; border-color: #ffa057; color: #17140f; }
+.asga-modal .asga-modal-ok { border-color: var(--asga-ui-e, #ff8c2f); background: var(--asga-ui, #ff8c2f); color: var(--asga-ui-ink, #17140f); }
+.asga-modal .asga-modal-ok:hover { background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 82%, #fff); border-color: color-mix(in srgb, var(--asga-ui, #ff8c2f) 82%, #fff); color: var(--asga-ui-ink, #17140f); }
+.asga-modal .asga-modal-upd { border-color: var(--asga-st-upd, #1f6feb); background: var(--asga-st-upd, #1f6feb); color: var(--asga-st-upd-ink, #fff); }
+.asga-modal .asga-modal-upd:focus-visible { outline-color: var(--asga-upd-t, #58a6ff); }
+.asga-modal .asga-modal-upd:hover { border-color: color-mix(in srgb, var(--asga-st-upd, #1f6feb) 88%, var(--asga-st-upd-ink, #fff)); background: color-mix(in srgb, var(--asga-st-upd, #1f6feb) 88%, #000); color: var(--asga-st-upd-ink, #fff); }
 .asga-modal .asga-modal-cancel { background: rgba(127,127,127,0.10); color: var(--asga-fg); }
-.asga-modal .asga-modal-cancel:hover { border-color: #ff8c2f; background: rgba(255,140,47,0.14); color: var(--asga-fg); }
-.asga-modal-btn:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-modal .asga-modal-cancel:hover { border-color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); color: var(--asga-fg); }
+.asga-modal-btn:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 2px; }
 
 /* What's new: the attention modal's frame, one themed card at a time.
    Every card is real (makeThemedTile), drawn at its 340px width and zoomed
@@ -16491,13 +16668,13 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
 .asga-wn .asga-drawer-header { gap: 12px; }
 .asga-wn-ver { font-size: 1.3rem; white-space: nowrap; font-variant-numeric: tabular-nums;
   color: color-mix(in srgb, var(--asga-fg) 62%, transparent); }
-.asga-wn-ver b { color: #ff8c2f; font-weight: 600; }
+.asga-wn-ver b { color: var(--asga-ui-t, #ff8c2f); font-weight: 600; }
 .asga-wn .asga-drawer-actions { margin-left: auto; }
 .asga-wn-body { padding: 18px 20px 20px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .asga-wn-lead { margin: 0; font-size: 1.5rem; line-height: 1.5; text-align: center;
   color: color-mix(in srgb, var(--asga-fg) 80%, transparent); }
 .asga-wn-name { font-size: 1.3rem; font-weight: 700; letter-spacing: 0.4px; padding: 6px 16px; border-radius: 999px;
-  color: #ff8c2f; background: rgba(255,140,47,0.14); border: 1px solid rgba(255,140,47,0.4); }
+  color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); border: 1px solid color-mix(in srgb, var(--asga-ui, #ff8c2f) 40%, transparent); }
 .asga-wn-corner { display: flex; gap: 0; margin-top: -4px; }
 .asga-wn-corner.asga-wn-corner-off { visibility: hidden; }
 /* a two-way switch, Unraid's button rule forced off as on the arrows */
@@ -16509,8 +16686,8 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
 }
 .asga-wn-corner button:first-child { border-radius: 7px 0 0 7px !important; }
 .asga-wn-corner button:last-child { border-radius: 0 7px 7px 0 !important; border-left: 0 !important; }
-.asga-wn-corner button.asga-wn-corner-on { background: rgba(255,140,47,0.16) !important; color: #ff8c2f !important; border-color: rgba(255,140,47,0.55) !important; }
-.asga-wn-corner button:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-wn-corner button.asga-wn-corner-on { background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 16%, transparent) !important; color: var(--asga-ui-t, #ff8c2f) !important; border-color: color-mix(in srgb, var(--asga-ui, #ff8c2f) 55%, transparent) !important; }
+.asga-wn-corner button:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 2px; }
 .asga-wn-row { display: flex; align-items: center; gap: 22px; }
 .asga-wn-stage { display: grid; }
 /* each slide is a page stacked in the stage's one cell; a page holds one
@@ -16535,7 +16712,7 @@ body.asga-active .asga-grid.asga-wn-card {
 }
 .asga-wn-multi .asga-grid.asga-wn-card { border-radius: 14px; outline: 2px solid transparent; outline-offset: 5px; transition: outline-color .15s; }
 .asga-wn-on.asga-wn-multi .asga-grid.asga-wn-card { pointer-events: auto; cursor: pointer; }
-.asga-wn-multi .asga-grid.asga-wn-card.asga-wn-pick { outline-color: #ff8c2f; }
+.asga-wn-multi .asga-grid.asga-wn-card.asga-wn-pick { outline-color: var(--asga-ui-t, #ff8c2f); }
 .asga-wn-on.asga-wn-multi .asga-grid.asga-wn-card * { pointer-events: none; }
 .asga-wn-note { margin: 0; max-width: 608px; font-size: 1.35rem; line-height: 1.55; font-style: italic; text-align: center; color: var(--asga-fg, inherit); opacity: .9; }
 .asga-wn-notes { display: grid; justify-items: center; }
@@ -16548,23 +16725,25 @@ body.asga-active .asga-grid.asga-wn-card {
 }
 /* Unraid's global <button> rule is forced off here the way the modal
    buttons force it (see .asga-modal-btn) */
-.asga-wn-arrow {
+/* under .asga-wn so it outranks Unraid's button[type=button], as the dialog
+   buttons do */
+.asga-wn .asga-wn-arrow {
   box-sizing: border-box; width: 42px; height: 42px; min-width: 0 !important; margin: 0 !important; padding: 0 !important;
   border-radius: 50%; border: 1px solid rgba(127,127,127,0.4); background: rgba(28,28,28,0.9);
-  color: var(--asga-fg); font-size: 2rem; line-height: 1; text-transform: none !important; letter-spacing: normal; cursor: pointer; flex: none;
+  color: #f2f2f2; font-size: 2rem; line-height: 1; text-transform: none !important; letter-spacing: normal; cursor: pointer; flex: none;
 }
-.asga-wn-arrow:hover { border-color: #ff8c2f; color: #ff8c2f; background: rgba(28,28,28,0.9); }
-.asga-wn-arrow:focus-visible, .asga-wn-dots button:focus-visible { outline: 2px solid #ff8c2f; outline-offset: 2px; }
+.asga-wn .asga-wn-arrow:hover { border-color: var(--asga-ui-tk, #ff8c2f); color: var(--asga-ui-tk, #ff8c2f); background: rgba(28,28,28,0.9); }
+.asga-wn-arrow:focus-visible, .asga-wn-dots button:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 2px; }
 .asga-wn-dots { display: flex; gap: 7px; justify-content: center; }
 .asga-wn-dots button {
   box-sizing: border-box; width: 7px; height: 7px; min-width: 0 !important; margin: 0 !important; padding: 0 !important;
   border: 0; border-radius: 50%; background: rgba(127,127,127,0.45); cursor: pointer; transition: width 0.15s ease;
 }
-.asga-wn-dots button.asga-wn-dot-on { width: 20px; border-radius: 4px; background: #ff8c2f; }
+.asga-wn-dots button.asga-wn-dot-on { width: 20px; border-radius: 4px; background: var(--asga-ui-e, #ff8c2f); }
 .asga-wn-foot { align-items: center; border-top: 1px solid rgba(127,127,127,0.28); padding: 16px 20px; }
 .asga-wn-hint { margin-right: auto; display: flex; align-items: center; gap: 6px; font-size: 1.25rem; line-height: 1.4;
   color: color-mix(in srgb, var(--asga-fg) 62%, transparent); }
-.asga-wn-gear { display: inline-flex; flex: none; color: #ff8c2f; }
+.asga-wn-gear { display: inline-flex; flex: none; color: var(--asga-ui-t, #ff8c2f); }
 .asga-wn-gear svg { width: 15px; height: 15px; fill: currentColor; }
 .asga-wn-use { white-space: nowrap; }
 .asga-modal .asga-wn-use:disabled,
@@ -16614,10 +16793,10 @@ body.asga-active .asga-grid.asga-wn-card {
    the reader's colour). Only the cards read them. */
 /* Per-theme surfaces, taken from Unraid's own theme files. Black is the
    default for any theme class this does not know. */
-body.asga-active .asga-ct { --ct-card: #262626; --ct-sunk: #171515; --ct-hi: #303030; --ct-text: #f2f2f2; --ct-grn: #1f8a4c; }
-html.Theme--white body.asga-active .asga-ct { --ct-card: #ffffff; --ct-sunk: #ecebea; --ct-hi: #f7f7f7; --ct-text: #1d1b1b; }
-html.Theme--azure body.asga-active .asga-ct { --ct-card: #f8f7f9; --ct-sunk: #e4e1e7; --ct-hi: #fdfdfe; --ct-text: #606e7f; }
-html.Theme--gray body.asga-active .asga-ct { --ct-card: #121510; --ct-sunk: #0b0d0a; --ct-hi: #1b1f19; --ct-text: #606e7f; }
+body.asga-active .asga-ct { --ct-card: #262626; --ct-sunk: #171515; --ct-hi: #303030; --ct-text: #f2f2f2; --ct-upd: var(--asga-st-upd, #1f6feb); --ct-upd-ink: var(--asga-st-upd-ink, #fff); --ct-in: var(--asga-st-in, #5cbf73); }
+html.Theme--white body.asga-active .asga-ct:where(:not(.ct-G, .ct-S1)) { --ct-card: #ffffff; --ct-sunk: #ecebea; --ct-hi: #f7f7f7; --ct-text: #1d1b1b; }
+html.Theme--azure body.asga-active .asga-ct:where(:not(.ct-G, .ct-S1)) { --ct-card: #f8f7f9; --ct-sunk: #e4e1e7; --ct-hi: #fdfdfe; --ct-text: #212a35; }
+html.Theme--gray body.asga-active .asga-ct:where(:not(.ct-G, .ct-S1)) { --ct-card: #121510; --ct-sunk: #0b0d0a; --ct-hi: #1b1f19; --ct-text: #c6d0dc; }
 /* A picked Theme Accent is the card's color scheme, not just its highlight:
    inject.js puts .asga-tint on the grid, and every surface above is mixed
    toward the picked color, so one choice recolors the card, its sunken bands,
@@ -16651,7 +16830,7 @@ body.asga-active .asga-tint .asga-tile:not(.asga-ct) {
 }
 body.asga-active .asga-ct {
   --ct-fg: var(--ct-text);
-  --ct-mut: color-mix(in srgb, var(--ct-text) 60%, var(--ct-card));
+  --ct-mut: color-mix(in srgb, var(--ct-text) 72%, var(--ct-card));
   --ct-line: color-mix(in srgb, var(--ct-text) 15%, transparent);
 }
 /* The grid: five bands per themed card on a shared subgrid, so every band
@@ -16684,32 +16863,36 @@ body.asga-active .asga-ct .ct-ln .ct-t { overflow: hidden; text-overflow: ellips
 body.asga-active .asga-ct .ct-ln .ct-rep { color: var(--ct-mut); flex: none; }
 body.asga-active .asga-ct .ct-ln .ct-cm { color: var(--ct-mut); }
 body.asga-active .asga-ct .ct-ln b { font-weight: 700; color: var(--ct-fg); }
+/* the neon cards carry their flags at the end of the category line */
+body.asga-active .asga-ct .ct-ln .ct-t + .ct-fl { margin-left: auto; }
 body.asga-active .asga-ct .ct-cico { width: 15px; height: 15px; flex: none; color: var(--ct-cc); }
 body.asga-active .asga-ct .ct-tsym { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; flex: none; background: radial-gradient(circle at 35% 30%, rgba(255,255,255,.45), transparent 50%), var(--ct-cc); box-shadow: 0 0 0 1.5px rgba(255,255,255,.75), 0 1px 2px rgba(0,0,0,.35); }
 body.asga-active .asga-ct .ct-tsym svg { width: 13px; height: 13px; color: #fff; }
 body.asga-active .asga-ct .ct-fl { font-size: 1rem; font-weight: 700; padding: 0 6px; border-radius: 4px; white-space: nowrap; line-height: 1.6; flex: none; font-style: normal; letter-spacing: 0; text-transform: none; }
-body.asga-active .asga-ct .ct-fl.ct-of { color: #5cbf73; background: rgba(92,191,115,.16); }
-body.asga-active .asga-ct .ct-fl.ct-ur { color: var(--asga-card-accent); background: color-mix(in srgb, var(--asga-card-accent) 16%, transparent); }
+body.asga-active .asga-ct .ct-fl.ct-of { color: #abe9b8; background: rgba(92,191,115,.16); }
+body.asga-active .asga-ct .ct-fl.ct-ur { color: var(--asga-card-accent-t); background: color-mix(in srgb, var(--asga-card-accent) 16%, transparent); }
 body.asga-active .asga-ct .ct-fl.ct-bt,
-body.asga-active .asga-ct .ct-fl.ct-pv { color: #f0a500; background: rgba(240,165,0,.16); }
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-of { color: #23743a; }
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-ur { color: #b04700; }
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-bt,
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-pv { color: #8a5d00; }
+body.asga-active .asga-ct .ct-fl.ct-pv { color: #ffcf6b; background: rgba(240,165,0,.16); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct:not(.ct-G, .ct-S1) .ct-fl.ct-of { color: #17592b; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct:not(.ct-G, .ct-S1) .ct-fl.ct-ur { color: var(--asga-card-accent-d); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct:not(.ct-G, .ct-S1) .ct-fl.ct-bt,
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct:not(.ct-G, .ct-S1) .ct-fl.ct-pv { color: #6b4700; }
 body.asga-active .asga-ct .ct-onDark .ct-fl.ct-of { color: #8fe3a4 !important; background: rgba(0,0,0,.35); }
-body.asga-active .asga-ct .ct-onDark .ct-fl.ct-ur { color: #ffb57a !important; background: rgba(0,0,0,.35); }
+body.asga-active .asga-ct .ct-onDark .ct-fl.ct-ur { color: var(--asga-card-accent-t) !important; background: rgba(0,0,0,.35); }
 body.asga-active .asga-ct .ct-onDark .ct-fl.ct-bt,
 body.asga-active .asga-ct .ct-onDark .ct-fl.ct-pv { color: #ffd166 !important; background: rgba(0,0,0,.35); }
 body.asga-active .asga-ct .ct-star { width: 10px; height: 10px; vertical-align: -1px; }
 body.asga-active .asga-ct .ct-btns { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 5px; }
 body.asga-active .asga-ct .ct-btn { height: 30px; display: grid; place-items: center; font-size: 1.2rem; border-radius: 6px; background: color-mix(in srgb, var(--ct-fg) 9%, transparent); color: var(--ct-fg); white-space: nowrap; cursor: pointer; padding: 0 6px; overflow: hidden; }
 body.asga-active .asga-ct .ct-btn:hover { background: color-mix(in srgb, var(--ct-fg) 16%, transparent); }
-body.asga-active .asga-tint .asga-ct:not(.ct-E, .ct-G, .ct-S1) .ct-btn:not(.ct-go, .ct-done) { background: color-mix(in srgb, var(--asga-card-accent) 16%, transparent); }
-body.asga-active .asga-tint .asga-ct:not(.ct-E, .ct-G, .ct-S1) .ct-btn:not(.ct-go, .ct-done):hover { background: color-mix(in srgb, var(--asga-card-accent) 28%, transparent); }
+body.asga-active .asga-tint .asga-ct:not(.ct-E, .ct-G, .ct-S1) .ct-btn:not(.ct-go, .ct-up, .ct-done) { background: color-mix(in srgb, var(--asga-card-accent) 16%, transparent); }
+body.asga-active .asga-tint .asga-ct:not(.ct-E, .ct-G, .ct-S1) .ct-btn:not(.ct-go, .ct-up, .ct-done):hover { background: color-mix(in srgb, var(--asga-card-accent) 28%, transparent); }
 body.asga-active .asga-ct .ct-btn.ct-go { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); font-weight: 700; }
 body.asga-active .asga-ct .ct-btn.ct-go:hover { background: color-mix(in srgb, var(--asga-card-accent) 86%, #000); }
-body.asga-active .asga-ct .ct-btn.ct-done { background: transparent; box-shadow: inset 0 0 0 1.5px #5cbf73; color: #5cbf73; font-weight: 700; }
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.ct-done { color: #23743a; box-shadow: inset 0 0 0 1.5px #23743a; }
+body.asga-active .asga-ct .ct-btn.ct-up, body.asga-active .asga-ct .ct-btn.ct-up.asga-btn-off:hover { background: var(--ct-upd); color: var(--ct-upd-ink); font-weight: 700; box-shadow: none; }
+body.asga-active .asga-ct .ct-btn.ct-up:hover { background: color-mix(in srgb, var(--ct-upd) 86%, #000); }
+body.asga-active .asga-ct .ct-btn.ct-done { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ct-in); color: var(--ct-in); font-weight: 700; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct:not(.ct-G, .ct-S1) { --ct-in: #23743a; }
 body.asga-active .asga-ct.ct-md { border-radius: 16px; background: radial-gradient(120% 60% at 50% 0%, color-mix(in srgb, rgb(var(--ct-tone)) 22%, transparent), transparent 62%), var(--ct-card); box-shadow: inset 0 0 0 1px var(--ct-line); overflow: hidden; }
 body.asga-active .asga-ct .ct-ribbon { width: 64px; height: 54px; position: relative; }
 body.asga-active .asga-ct .ct-ribbon::before,
@@ -16806,7 +16989,10 @@ body.asga-active .asga-ct.ct-E .ct-x { padding: 10px 0 12px; border-top: 6px sol
 body.asga-active .asga-ct.ct-E .ct-btn { border-radius: 0; background: transparent; box-shadow: inset 0 0 0 1px var(--ct-fg); font-weight: 700; }
 body.asga-active .asga-ct.ct-E .ct-btn:hover { background: var(--ct-fg); color: var(--ct-card); }
 body.asga-active .asga-ct.ct-E .ct-btn.ct-go { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); box-shadow: none; }
-body.asga-active .asga-ct.ct-E .ct-btn.ct-done { box-shadow: inset 0 0 0 1.5px #5cbf73; }
+body.asga-active .asga-ct.ct-E .ct-btn.ct-up { background: var(--ct-upd); color: var(--ct-upd-ink); box-shadow: none; }
+body.asga-active .asga-ct.ct-E .ct-btn.ct-go:not(.asga-btn-off):hover { background: color-mix(in srgb, var(--asga-card-accent) 86%, #000); color: var(--asga-card-accent-ink); }
+body.asga-active .asga-ct.ct-E .ct-btn.ct-up:not(.asga-btn-off):hover { background: color-mix(in srgb, var(--ct-upd) 86%, #000); color: var(--ct-upd-ink); }
+body.asga-active .asga-ct.ct-E .ct-btn.ct-done { box-shadow: inset 0 0 0 1.5px var(--ct-in); }
 body.asga-active .asga-ct .ct-na { opacity: .62; font-weight: 400; font-style: italic; }
 body.asga-active .asga-ct .ct-rays { background: radial-gradient(circle at 50% 52%, rgba(255,255,255,.6), transparent 58%), repeating-conic-gradient(from 0deg at 50% 52%, color-mix(in srgb, rgb(var(--ct-tone)) 24%, #fff) 0 9deg, color-mix(in srgb, rgb(var(--ct-tone)) 46%, #fff) 9deg 18deg); }
 body.asga-active .asga-ct.ct-tc { border-radius: 15px; padding: 7px 7px 0; background: linear-gradient(155deg, color-mix(in srgb, rgb(var(--ct-tone)) 78%, #fff), color-mix(in srgb, rgb(var(--ct-tone)) 50%, #000)); box-shadow: 0 0 0 2px #d8d5cd, 0 0 0 3px rgba(0,0,0,.55), 0 12px 18px -14px rgba(0,0,0,.65); transition: transform .25s cubic-bezier(.2,.8,.2,1); cursor: pointer; }
@@ -16934,7 +17120,7 @@ body.asga-active .asga-ct .ct-ib > .asga-icon-fa { border-radius: 50%; font-size
 body.asga-active .asga-ct .ct-ib.ct-full > .ct-ic { width: 100%; height: 100%; object-fit: cover; }
 body.asga-active .asga-ct .ct-stg { display: flex; align-items: center; gap: 5px; white-space: nowrap; overflow: hidden; }
 body.asga-active .asga-ct .ct-chip { font-size: .9rem; font-weight: 700; letter-spacing: .03em; text-transform: none; padding: 2px 5px 1px; border-radius: 3px; line-height: 1.25; flex: none; }
-body.asga-active .asga-ct .ct-chip.ct-of { background: #2c8a4a; color: #fff; }
+body.asga-active .asga-ct .ct-chip.ct-of { background: #267a41; color: #fff; }
 body.asga-active .asga-ct .ct-chip.ct-ur { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); }
 body.asga-active .asga-ct .ct-chip.ct-bt,
 body.asga-active .asga-ct .ct-chip.ct-pv { background: #f0b429; color: #1d1b1b; }
@@ -16955,17 +17141,17 @@ body.asga-active .asga-ct .ct-disc .ct-ib { box-shadow: none; }
 body.asga-active .asga-ct.ct-md .ct-disc::before { display: none; }
 body.asga-active .asga-ct .ct-na { opacity: 1; font-style: normal; }
 body.asga-active .asga-ct.ct-A1 .ct-info .ct-cico { color: var(--ct-cc); }
-body.asga-active .asga-ct.ct-tc .ct-foil.ct-upd { background: var(--ct-grn); color: #fff; }
-body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { background: var(--ct-grn); color: #fff; }
-body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-upd { --ct-sc: var(--ct-grn); --ct-st: #fff; }
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-upd { background: var(--ct-upd); color: var(--ct-upd-ink); }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { background: var(--ct-upd); color: var(--ct-upd-ink); }
+body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-upd { --ct-sc: var(--ct-upd); --ct-st: var(--ct-upd-ink); }
 body.asga-active .asga-ct.ct-B2 .ct-side .ct-tier { height: 16px; }
 body.asga-active .asga-ct .ct-ptop { height: 24px; justify-content: center; color: #fff; letter-spacing: .2em; font-size: 1rem; margin: 0 -10px; width: calc(100% + 20px); }
 body.asga-active .asga-ct .ct-ptop.ct-new { background: var(--ct-red); }
-body.asga-active .asga-ct .ct-ptop.ct-upd { background: var(--ct-grn); }
+body.asga-active .asga-ct .ct-ptop.ct-upd { background: var(--ct-upd); color: var(--ct-upd-ink); }
 body.asga-active .asga-ct.ct-E .ct-h { padding: 0 0 6px; grid-template-columns: minmax(0,1fr); grid-template-rows: 24px 72px auto 22px; justify-items: center; gap: 6px; }
 body.asga-active .asga-ct.ct-E .ct-est { width: calc(100% + 24px); margin: 0 -12px; height: 24px; display: grid; place-items: center; font-size: 1.05rem; font-weight: 700; letter-spacing: .12em; color: #fff; }
 body.asga-active .asga-ct.ct-E .ct-est.ct-new { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); }
-body.asga-active .asga-ct.ct-E .ct-est.ct-upd { background: var(--ct-grn); }
+body.asga-active .asga-ct.ct-E .ct-est.ct-upd { background: var(--ct-upd); color: var(--ct-upd-ink); }
 body.asga-active .asga-ct.ct-E .ct-nm2 { justify-content: center; text-align: center; width: 100%; height: 2.1em; }
 body.asga-active .asga-ct.ct-E .ct-nm2 > span { text-align: center; }
 body.asga-active .asga-ct.ct-E .ct-serv { justify-content: center; width: 100%; }
@@ -16993,9 +17179,9 @@ body.asga-active .asga-ct .ct-abil .ct-tag { background: rgba(255,255,255,.16); 
 body.asga-active .asga-ct .ct-ib > .ct-ic.ct-mono { transform: none; }
 body.asga-active .asga-ct.ct-tc .ct-foil,
 body.asga-active .asga-ct.ct-tc .ct-foil.ct-new { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); font: 700 1.05rem/1 clear-sans, sans-serif; letter-spacing: .08em; padding: 5px 0 4px; box-shadow: 0 1px 3px rgba(0,0,0,.35); }
-body.asga-active .asga-ct.ct-tc .ct-foil.ct-upd { background: var(--ct-grn); color: #fff; }
+body.asga-active .asga-ct.ct-tc .ct-foil.ct-upd { background: var(--ct-upd); color: var(--ct-upd-ink); }
 body.asga-active .asga-ct .ct-kstrip .ct-bdg { color: var(--asga-card-accent-ink); }
-body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { color: #fff; }
+body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-upd { color: var(--ct-upd-ink); }
 body.asga-active :is(.asga-ct, .asga-cl-lbl) .ct-cn.ct-new { --ct-st: var(--asga-card-accent-ink); }
 body.asga-active .asga-ct.ct-C1 .ct-h { grid-template-rows: 16px 50px 82px auto 20px; }
 /* With a corner label the poster has no top banner; the laurels start below
@@ -17026,8 +17212,9 @@ body.asga-active .asga-ct.ct-tc .ct-info .ct-foil { position: static; margin-lef
 body.asga-active .asga-ct.ct-D1[data-neutral] { --ct-shellc: #3a3a3f; --ct-ink: #fff; --ct-semb: color-mix(in srgb, #3a3a3f 5%, #fff); --ct-semb-glow: #000; }
 
 /* ---- additions the port needs ---- */
-body.asga-active .asga-ct .ct-fl.ct-xc { color: #ff6b6b; background: rgba(226,40,40,.16); }
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-fl.ct-xc { color: #b3261e; }
+body.asga-active .asga-ct .ct-fl.ct-xc { color: #ffb4b4; background: rgba(226,40,40,.16); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct:not(.ct-G, .ct-S1) .ct-fl.ct-xc { color: #8f1d16; }
+body.asga-active .asga-ct .ct-onDark .ct-fl.ct-xc { color: #ff9c9c !important; background: rgba(0,0,0,.35); }
 body.asga-active .asga-ct .ct-chip.ct-xc { background: #c0392b; color: #fff; }
 body.asga-active .asga-ct .ct-na, body.asga-active .asga-ct .ct-nil { opacity: 1; font-style: normal; }
 body.asga-active .asga-ct .ct-avph { width: 16px; height: 16px; border-radius: 50%; display: grid; place-items: center; flex: none; background: color-mix(in srgb, var(--ct-fg) 14%, transparent); color: var(--ct-mut); }
@@ -17044,12 +17231,10 @@ body.asga-active .asga-ct .asga-tile-blocked-note { display: block; font-weight:
    classes), dressed in the mockup's look. Beats the classic .asga-btn rules. */
 body.asga-active .asga-ct .ct-btn { border: 0; font-size: 1.2rem; font-weight: 400; min-width: 0; transition: background-color .15s ease; }
 body.asga-active .asga-ct .ct-btn.ct-go { font-weight: 700; }
-body.asga-active .asga-ct .ct-btn.asga-pinned { color: #5cbf73; font-weight: 700; }
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.asga-pinned { color: #23743a; }
+body.asga-active .asga-ct .ct-btn.asga-pinned { color: var(--ct-in); font-weight: 700; }
 body.asga-active .asga-ct .ct-btn.asga-btn-off, body.asga-active .asga-ct .ct-btn.asga-btn-off:hover { opacity: .4; cursor: not-allowed; background: color-mix(in srgb, var(--ct-fg) 9%, transparent); }
 body.asga-active .asga-ct .ct-btn.ct-go.asga-btn-off, body.asga-active .asga-ct .ct-btn.ct-go.asga-btn-off:hover { background: var(--asga-card-accent); }
-body.asga-active .asga-ct .ct-btn.ct-done, body.asga-active .asga-ct .ct-btn.ct-done:hover { background: transparent; box-shadow: inset 0 0 0 1.5px #5cbf73; color: #5cbf73; font-weight: 700; }
-:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.ct-done, :is(html.Theme--white, html.Theme--azure) body.asga-active .asga-ct .ct-btn.ct-done:hover { color: #23743a; box-shadow: inset 0 0 0 1.5px #23743a; }
+body.asga-active .asga-ct .ct-btn.ct-done, body.asga-active .asga-ct .ct-btn.ct-done:hover { background: transparent; box-shadow: inset 0 0 0 1.5px var(--ct-in); color: var(--ct-in); font-weight: 700; }
 body.asga-active .asga-ct .ct-btn.asga-btn-installed { cursor: default; }
 body.asga-active .asga-ct .ct-btns-short > :last-child { grid-column: span 2; }
 /* Card animations switched off in Settings: the same still cards the
@@ -17081,11 +17266,13 @@ body.asga-active.asga-motion-off .asga-ct:hover .ct-ttl.ct-long > span { overflo
 /* ---- card status: NEW, UPDATED, TRENDING, RISING ----
    One status per card, drawn in each theme's own slot (trading card foil,
    medal corner, poster banner, cartridge sticker, facts label, classic flag).
-   New is the card accent, Updated green, Trending lime, Rising violet.
+   New is the card accent, like Install; Updated is the update color, like
+   the Update button; Trending lime, Rising violet. A color that would sit
+   too close to the accent is swapped for its spare (ctStates).
    Every tag is its exact color, so New matches the Install button, and
    every tag has the same plain edge whether or not it is new since the
    last visit. */
-body.asga-active .asga-ct { --ct-hot: #b5e61d; --ct-rise: #7c4dff; }
+body.asga-active .asga-ct { --ct-hot: var(--asga-st-hot, #b5e61d); --ct-rise: var(--asga-st-rise, #7c4dff); }
 body.asga-active .asga-ct.ct-tc .ct-foil.ct-hot,
 body.asga-active .asga-ct .ct-kstrip .ct-bdg.ct-hot,
 body.asga-active .asga-ct .ct-ptop.ct-hot,
@@ -17110,14 +17297,21 @@ body.asga-active .asga-ct:is(.ct-G, .ct-S1) .ct-cn:is(.ct-tab, .ct-shade) :is(b,
 /* every card in a labelled grid clears the corner label, labelled or not,
    so the headers of a row stay level */
 body.asga-active .asga-ct.ct-G.ct-lbl .ct-h { padding-top: 30px; }
-.asga-flag-new { color: var(--asga-card-accent, #ff8c2f); background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 14%, transparent); border-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 35%, transparent); }
-.asga-flag-upd { color: #4cc27a; background: rgba(76, 194, 122, 0.14); border-color: rgba(76, 194, 122, 0.35); }
-.asga-flag-hot { color: #b5e61d; background: rgba(181, 230, 29, 0.14); border-color: rgba(181, 230, 29, 0.40); }
-.asga-flag-rise { color: #a98bff; background: rgba(124, 77, 255, 0.16); border-color: rgba(124, 77, 255, 0.45); }
+.asga-flag-new { color: var(--asga-card-accent-t, var(--asga-card-accent, #ff8c2f)); background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 14%, transparent); border-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 35%, transparent); }
+.asga-flag-upd { --st: var(--asga-st-upd, #1f6feb); }
+.asga-flag-hot { --st: var(--asga-st-hot, #b5e61d); }
+.asga-flag-rise { --st: var(--asga-st-rise, #7c4dff); }
+:is(.asga-flag-upd, .asga-flag-hot, .asga-flag-rise) { color: color-mix(in srgb, var(--st) 60%, #fff); background: color-mix(in srgb, var(--st) 16%, transparent); border-color: color-mix(in srgb, var(--st) 45%, transparent); }
 .asga-flag-new.asga-flag-fresh { color: var(--asga-card-accent-ink, #17140f); background: var(--asga-card-accent, #ff8c2f); border-color: var(--asga-card-accent, #ff8c2f); }
-.asga-flag-upd.asga-flag-fresh { color: #fff; background: #1f8a4c; border-color: #1f8a4c; }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-hot { color: #4d7a00; }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-rise { color: #5b2fd6; }
+.asga-flag-upd.asga-flag-fresh { color: var(--asga-st-upd-ink, #fff); background: var(--st); border-color: var(--st); }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-official { color: #17592b; }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-unraid { color: #963f00; }
+:is(html.Theme--white, html.Theme--azure) :is(.asga-flag-beta, .asga-flag-priv) { color: #6b4700; }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-xc { color: #9c2a1a; }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-new:not(.asga-flag-fresh) { color: var(--asga-card-accent-d, #8a4a12); }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-upd:not(.asga-flag-fresh) { color: var(--asga-st-upd-d, #1a5cc4); }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-hot:not(.asga-flag-fresh) { color: var(--asga-st-hot-d, #55700a); }
+:is(html.Theme--white, html.Theme--azure) .asga-flag-rise:not(.asga-flag-fresh) { color: var(--asga-st-rise-d, #5b2fd6); }
 /* App name case set in Settings: names print as the setting cased them */
 body.asga-active.asga-names-set .asga-ct .ct-ttl { text-transform: none; }
 /* What's new: the cards show at full brightness, with nothing blurred or
@@ -17131,7 +17325,7 @@ body.asga-active .asga-wn-stage .asga-ct { opacity: 1 !important; filter: none !
    layout but empty, so no card changes height. Classic gets the same corner
    and drops its status flag; its tile carries the colours the corner uses. */
 body.asga-active .asga-ct.ct-lbl :is(.ct-foil, .ct-ptop, .ct-kstrip .ct-bdg, .ct-est) { visibility: hidden; }
-body.asga-active .asga-tile.asga-cl-lbl { --ct-grn: #1f8a4c; --ct-hot: #b5e61d; --ct-rise: #7c4dff; --ct-fg: var(--text-color, #f2f2f2); --ct-card: var(--background-color, #1d1b1b); }
+body.asga-active .asga-tile.asga-cl-lbl { --ct-upd: var(--asga-st-upd, #1f6feb); --ct-upd-ink: var(--asga-st-upd-ink, #fff); --ct-hot: var(--asga-st-hot, #b5e61d); --ct-rise: var(--asga-st-rise, #7c4dff); --ct-fg: var(--text-color, #f2f2f2); --ct-card: var(--background-color, #1d1b1b); }
 body.asga-active .asga-cl-lbl .ct-cn { font-family: clear-sans, sans-serif; }
 /* the classic strip's facts end where the corner label starts */
 body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-shade) .asga-tile-strip { padding-right: 92px; }
@@ -17147,7 +17341,7 @@ body.asga-active .asga-ct.ct-A1 .ct-pic > .ct-cn.ct-shade small { top: 25px; rig
 /* ---- GitHub (G): the repository's card on GitHub's dark palette ---- */
 body.asga-active .asga-ct.ct-G {
   --ct-card: #0d1117; --ct-fg: #f0f6fc; --ct-mut: #9198a1; --ct-line: #30363d;
-  --gh-btn: #21262d; --gh-btnh: #292e36; --gh-go: #238636; --gh-goh: #29903b; --gh-goink: #fff;
+  --gh-btn: #21262d; --gh-btnh: #292e36; --gh-go: var(--asga-card-accent, #238636); --gh-goh: color-mix(in srgb, var(--gh-go) 86%, #fff); --gh-goink: var(--asga-card-accent-ink, #fff); --ct-in: #3fb950;
   background: var(--ct-card); color: var(--ct-fg); box-shadow: inset 0 0 0 1px var(--ct-line); border-radius: 10px; padding: 0 14px;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
 }
@@ -17155,11 +17349,16 @@ body.asga-active .asga-ct.ct-G .ct-h { padding: 16px 0 0; display: grid; grid-te
 body.asga-active .asga-ct.ct-G .ct-gh { height: 46px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
 body.asga-active .asga-ct.ct-G .ct-go { height: 16px; display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 1.4rem; line-height: 1; color: var(--ct-mut); white-space: nowrap; }
 body.asga-active .asga-ct.ct-G .ct-go .ct-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-body.asga-active .asga-ct.ct-G .ct-gn > span { display: block; font-size: 2.1rem; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-body.asga-active .asga-ct.ct-G .ct-gst { flex: none; padding: 0 6px; border-radius: 4px; font-size: 1rem; font-weight: 700; line-height: 16px; letter-spacing: .06em; }
-body.asga-active .asga-ct.ct-G .ct-gst.ct-hot { background: var(--ct-hot); color: #17140f; }
+body.asga-active .asga-ct.ct-G .ct-gn { display: flex; align-items: center; gap: 8px; min-width: 0; }
+body.asga-active .asga-ct.ct-G .ct-gn > span:first-child { display: block; min-width: 0; font-size: 2.1rem; font-weight: 700; line-height: 1.1; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the status label is the pill GitHub puts after a repo's name (Public),
+   filled in the status colors every theme uses; one width for every word */
+body.asga-active .asga-ct.ct-G .ct-gst { flex: none; min-width: 64px; box-sizing: border-box; text-align: center; padding: 0 8px; border-radius: 2em; font-size: 1.1rem; font-weight: 600; line-height: 18px; white-space: nowrap; }
 body.asga-active .asga-ct.ct-G .ct-gst.ct-new { background: var(--asga-card-accent); color: var(--asga-card-accent-ink); }
-body.asga-active .asga-ct.ct-G .ct-gst.ct-upd { background: var(--ct-grn); color: #fff; }
+body.asga-active .asga-ct.ct-G .ct-gst.ct-upd { background: var(--ct-upd); color: var(--ct-upd-ink); }
+/* App Name Size zooms the name box; the pill keeps its own size */
+body.asga-active .asga-ct.ct-G .ct-gn > .ct-gst { zoom: calc(1 / var(--asga-tz, 1)); }
+body.asga-active .asga-ct.ct-G .ct-gst.ct-hot { background: var(--ct-hot); color: #17140f; }
 body.asga-active .asga-ct.ct-G .ct-gst.ct-rise { background: var(--ct-rise); color: #fff; }
 body.asga-active .asga-ct.ct-G.ct-lbl .ct-gst { display: none; }
 body.asga-active .asga-ct.ct-G .ct-ib { width: 46px; height: 46px; border-radius: 11px; background: transparent; box-shadow: none; }
@@ -17175,7 +17374,10 @@ body.asga-active .asga-ct.ct-G .ct-sb b.ct-sb-v { background: #007ec6; }
 body.asga-active .asga-ct.ct-G .ct-sb b.ct-sb-d { background: #b5e61d; color: #17140f; }
 body.asga-active .asga-ct.ct-G .ct-sb b.ct-sb-s { background: #dfb317; }
 body.asga-active .asga-ct.ct-G .ct-sb b.ct-sb-u { background: #f15a2c; }
-body.asga-active .asga-ct.ct-G .ct-rr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 9px 0 12px; font-size: 1.2rem; color: var(--ct-mut); }
+body.asga-active .asga-ct.ct-G .ct-rr { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; align-content: flex-start; min-height: 62px; box-sizing: border-box; padding: 9px 0 12px; font-size: 1.2rem; color: var(--ct-mut); }
+/* the repo name gets its own line, so the owner on top never shares one */
+body.asga-active .asga-ct.ct-G .ct-rr > .ct-grepo { flex-basis: 100%; min-width: 0; color: #4493f8; font-weight: 600; }
+body.asga-active .asga-ct.ct-G .ct-grepo em { font-style: normal; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 body.asga-active .asga-ct.ct-G .ct-rr > span:not(.ct-fl) { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 body.asga-active .asga-ct.ct-G .ct-rr b { color: var(--ct-fg); font-weight: 600; }
 body.asga-active .asga-ct.ct-G .ct-oc { width: 16px; height: 16px; flex: none; fill: currentColor; }
@@ -17190,7 +17392,11 @@ body.asga-active .asga-ct.ct-G .ct-btn:hover { background: var(--gh-btnh); }
 body.asga-active .asga-ct.ct-G .ct-btn.ct-go, body.asga-active .asga-ct.ct-G .ct-btn.ct-go.asga-btn-off:hover { background: var(--gh-go); color: var(--gh-goink); box-shadow: none; }
 body.asga-active .asga-ct.ct-G .ct-btn.ct-go:hover { background: var(--gh-goh); }
 body.asga-active .asga-ct.ct-G .ct-btn.ct-go .ct-oc { fill: var(--gh-goink); }
-body.asga-active .asga-ct.ct-G .ct-btn.ct-done { box-shadow: inset 0 0 0 1px var(--gh-go); }
+body.asga-active .asga-ct.ct-G .ct-btn.ct-up, body.asga-active .asga-ct.ct-G .ct-btn.ct-up.asga-btn-off:hover { background: var(--ct-upd); color: var(--ct-upd-ink); box-shadow: none; }
+body.asga-active .asga-ct.ct-G .ct-btn.ct-up:hover { background: color-mix(in srgb, var(--ct-upd) 86%, #fff); }
+body.asga-active .asga-ct.ct-G .ct-btn.ct-up .ct-oc { fill: var(--ct-upd-ink); }
+body.asga-active .asga-ct.ct-G .ct-btn.ct-done { background: transparent; box-shadow: inset 0 0 0 1px var(--ct-in); color: var(--ct-in); }
+body.asga-active .asga-ct.ct-G .ct-btn.ct-done .ct-oc { fill: var(--ct-in); }
 body.asga-active .asga-ct.ct-G .ct-btn.asga-btn-off { background: var(--gh-btn); }
 /* A picked Theme Accent becomes GitHub's color scheme: the canvas, borders,
    muted text and buttons lean toward it, and the primary button wears it the
@@ -17201,9 +17407,6 @@ body.asga-active .asga-tint .asga-ct.ct-G {
   --ct-mut: color-mix(in srgb, var(--asga-card-accent) 18%, #9198a1);
   --gh-btn: color-mix(in srgb, var(--asga-card-accent) 16%, #21262d);
   --gh-btnh: color-mix(in srgb, var(--asga-card-accent) 26%, #292e36);
-  --gh-go: var(--asga-card-accent);
-  --gh-goh: color-mix(in srgb, var(--asga-card-accent) 86%, #fff);
-  --gh-goink: var(--asga-card-accent-ink);
 }
 
 /* ---- SpaceinvaderOne (S1): a fan tribute, drawn as his neon headers ----
@@ -17268,11 +17471,13 @@ body.asga-active .asga-ct.ct-S1 .ct-sfl {
   box-shadow: inset 0 0 0 1.5px var(--ct-bc), inset 0 0 6px color-mix(in srgb, var(--ct-bc) 45%, transparent), 0 0 7px color-mix(in srgb, var(--ct-bc) 60%, transparent);
   text-shadow: 0 0 6px color-mix(in srgb, var(--ct-bc) 80%, transparent);
 }
-body.asga-active .asga-ct.ct-S1 .ct-sfl.ct-new { --ct-bc: var(--ct-n); }
 /* The corner tags (Corner Label on) are neon signs too: the triangle is a
    dark plate edged by one lit tube along its diagonal, the tab a lit outline,
-   both in the theme neon, so the words tell the statuses apart. */
+   each in its status color. */
 body.asga-active .asga-ct.ct-S1 .ct-cn { --ct-bc: var(--ct-n); color: color-mix(in srgb, var(--ct-bc) 55%, #fff); text-shadow: 0 0 6px color-mix(in srgb, var(--ct-bc) 80%, transparent); }
+body.asga-active .asga-ct.ct-S1 :is(.ct-sfl, .ct-cn).ct-upd { --ct-bc: var(--asga-st-upd-t, #58a6ff); }
+body.asga-active .asga-ct.ct-S1 :is(.ct-sfl, .ct-cn).ct-hot { --ct-bc: var(--ct-hot); }
+body.asga-active .asga-ct.ct-S1 :is(.ct-sfl, .ct-cn).ct-rise { --ct-bc: color-mix(in srgb, var(--ct-rise) 72%, #fff); }
 /* one flat plate with two lit edges (the bottom and the cut diagonal),
    no glow filter: the badge's own clip cut a filter's glow back inside it
    as a dark halo with a light fringe in the corner */
@@ -17310,7 +17515,9 @@ body.asga-active .asga-ct.ct-S1 .ct-btn { height: 30px; border-radius: 8px; back
 body.asga-active .asga-ct.ct-S1 .ct-btn:hover { background: #160f2e; }
 body.asga-active .asga-ct.ct-S1 .ct-btn.ct-go, body.asga-active .asga-ct.ct-S1 .ct-btn.ct-go.asga-btn-off:hover { background: #0b0718; box-shadow: inset 0 0 0 1px var(--ct-n); color: var(--ct-n); }
 body.asga-active .asga-ct.ct-S1 .ct-btn.ct-go:hover { background: color-mix(in srgb, var(--ct-n) 14%, #0b0718); }
-body.asga-active .asga-ct.ct-S1 .ct-btn.ct-done { box-shadow: inset 0 0 0 1px #5cbf73; }
+body.asga-active .asga-ct.ct-S1 .ct-btn.ct-up, body.asga-active .asga-ct.ct-S1 .ct-btn.ct-up.asga-btn-off:hover { background: #0b0718; box-shadow: inset 0 0 0 1px var(--asga-st-upd-t, #58a6ff); color: var(--asga-st-upd-t, #58a6ff); }
+body.asga-active .asga-ct.ct-S1 .ct-btn.ct-up:hover { background: color-mix(in srgb, var(--asga-st-upd-t, #58a6ff) 14%, #0b0718); }
+body.asga-active .asga-ct.ct-S1 .ct-btn.ct-done { background: transparent; box-shadow: inset 0 0 0 1px var(--ct-in); color: var(--ct-in); }
 body.asga-active .asga-ct.ct-S1 .ct-btn.asga-btn-off { background: #0b0718; }
 
 /* ---- SpaceinvaderOne V2 (S2): his 2019 video intro ----
@@ -17368,9 +17575,11 @@ body.asga-active .asga-ct.ct-S2 .ct-d { color: #d4dcea; }
 body.asga-active .asga-ct.ct-S2 .ct-ss span { color: #7f93b4; }
 body.asga-active .asga-ct.ct-S2 .ct-btn, body.asga-active .asga-ct.ct-S2 .ct-btn.asga-btn-off { background: #0b1a33; box-shadow: inset 0 0 0 1px #24406e; color: #dfe6f2; }
 body.asga-active .asga-ct.ct-S2 .ct-btn:hover { background: #12264a; }
-body.asga-active .asga-ct.ct-S2 .ct-btn.ct-go, body.asga-active .asga-ct.ct-S2 .ct-btn.ct-go.asga-btn-off:hover { background: #0b1a33; box-shadow: inset 0 0 0 1px var(--ct-n2); color: var(--ct-n2); }
-body.asga-active .asga-ct.ct-S2 .ct-btn.ct-go:hover { background: color-mix(in srgb, var(--ct-n2) 14%, #0b1a33); }
-body.asga-active .asga-ct.ct-S2 .ct-btn.ct-done { box-shadow: inset 0 0 0 1px #5cbf73; }
+body.asga-active .asga-ct.ct-S2 .ct-btn.ct-go, body.asga-active .asga-ct.ct-S2 .ct-btn.ct-go.asga-btn-off:hover { background: #0b1a33; box-shadow: inset 0 0 0 1px var(--ct-n); color: var(--ct-n); }
+body.asga-active .asga-ct.ct-S2 .ct-btn.ct-go:hover { background: color-mix(in srgb, var(--ct-n) 14%, #0b1a33); }
+body.asga-active .asga-ct.ct-S2 .ct-btn.ct-up, body.asga-active .asga-ct.ct-S2 .ct-btn.ct-up.asga-btn-off:hover { background: #0b1a33; box-shadow: inset 0 0 0 1px var(--asga-st-upd-t, #58a6ff); color: var(--asga-st-upd-t, #58a6ff); }
+body.asga-active .asga-ct.ct-S2 .ct-btn.ct-up:hover { background: color-mix(in srgb, var(--asga-st-upd-t, #58a6ff) 14%, #0b1a33); }
+body.asga-active .asga-ct.ct-S2 .ct-btn.ct-done { background: transparent; box-shadow: inset 0 0 0 1px var(--ct-in); color: var(--ct-in); }
 
 /* ---- SpaceinvaderOne motion (Card Animations on) ----
    The invaders march in their two arcade frames while the card is hovered, and every neon logo hums
@@ -17509,7 +17718,7 @@ body.asga-active[data-asga-menu="neon"] .caMenu .startupButton {
 }
 body.asga-active[data-asga-menu="neon"] .caMenu .caMenuItem.caMenuEnabled:hover,
 body.asga-active[data-asga-menu="neon"] .caMenu .startupButton:hover {
-  background: none; color: var(--asga-menu-acc);
+  background: none; color: var(--asga-ui-tk, var(--asga-menu-acc));
   text-shadow: 0 0 8px color-mix(in srgb, var(--asga-menu-acc) 75%, transparent);
 }
 body.asga-active[data-asga-menu="neon"] .caMenu .asga-menu-cur {
@@ -17589,6 +17798,8 @@ html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] .asga-refreshlink,
 html:not(.Theme--legacyOS) body[data-asga-chrome] .asga-settings {
   background-color: var(--asga-ch-bg); border-color: var(--asga-ch-line); color: var(--asga-ch-fg); opacity: 1;
 }
+html:not(.Theme--legacyOS) body[data-asga-chrome] .asga-update { background-color: var(--asga-ch-bg); border-color: var(--asga-ch-line); border-radius: var(--asga-ch-r); }
+html:not(.Theme--legacyOS) body[data-asga-chrome] .asga-update:hover { border-color: var(--asga-ch-upd, #58a6ff); background-color: color-mix(in srgb, var(--asga-ch-upd, #58a6ff) 14%, var(--asga-ch-bg)); }
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] #searchBox { border-radius: var(--asga-ch-r) 0 0 var(--asga-ch-r); }
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] .searchSubmit { border-radius: 0 var(--asga-ch-r) var(--asga-ch-r) 0; }
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] :is(.asga-sortbtn, .asga-refreshlink),
@@ -17596,14 +17807,14 @@ html:not(.Theme--legacyOS) body[data-asga-chrome] .asga-settings { border-radius
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] #searchBox::placeholder { color: var(--asga-ch-mut); }
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] :is(.searchSubmit, .asga-sortbtn, .asga-refreshlink):hover,
 html:not(.Theme--legacyOS) body[data-asga-chrome] .asga-settings:hover {
-  border-color: var(--asga-menu-acc); background-color: color-mix(in srgb, var(--asga-menu-acc) 14%, var(--asga-ch-bg)); color: var(--asga-menu-acc);
+  border-color: var(--asga-ch-mark); background-color: color-mix(in srgb, var(--asga-menu-acc) 14%, var(--asga-ch-bg)); color: var(--asga-ch-mark);
 }
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] #searchBox:focus {
-  border-color: var(--asga-menu-acc); box-shadow: 0 0 0 1px color-mix(in srgb, var(--asga-menu-acc) 40%, transparent);
+  border-color: var(--asga-ch-mark); box-shadow: 0 0 0 1px color-mix(in srgb, var(--asga-ch-mark) 40%, transparent);
 }
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] :is(.asga-sortbtn, .searchSubmit, .asga-refreshlink):focus-visible,
-html:not(.Theme--legacyOS) body[data-asga-chrome] .asga-settings:focus-visible { outline-color: var(--asga-menu-acc); }
-body[data-asga-chrome] .asga-toggle input:checked + .asga-toggle-track { background: var(--asga-menu-acc); }
+html:not(.Theme--legacyOS) body[data-asga-chrome] .asga-settings:focus-visible { outline-color: var(--asga-ch-mark); }
+body[data-asga-chrome] .asga-toggle input:checked + .asga-toggle-track { background: var(--asga-menu-acc); box-shadow: inset 0 0 0 1px var(--asga-ui-e, transparent); }
 body[data-asga-chrome] :is(.asga-bar-label, .asga-toggle-lbl, #asga-updated) { color: var(--asga-ch-mut); }
 /* SpaceinvaderOne: the controls are lit tubes, the labels the buttons'
    condensed caps, and the switch glows when on. */
@@ -17612,12 +17823,12 @@ html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome="neon"] :is(.search
 html:not(.Theme--legacyOS) body[data-asga-chrome="neon"] .asga-settings:hover {
   box-shadow: 0 0 10px color-mix(in srgb, var(--asga-menu-acc) 45%, transparent), inset 0 0 6px color-mix(in srgb, var(--asga-menu-acc) 25%, transparent);
 }
-body[data-asga-chrome="neon"] .asga-toggle input:checked + .asga-toggle-track { box-shadow: 0 0 8px color-mix(in srgb, var(--asga-menu-acc) 60%, transparent); }
+body[data-asga-chrome="neon"] .asga-toggle input:checked + .asga-toggle-track { box-shadow: inset 0 0 0 1px var(--asga-ui-e, transparent), 0 0 8px color-mix(in srgb, var(--asga-menu-acc) 60%, transparent); }
 body[data-asga-chrome="neon"] .asga-toggle input:checked + .asga-toggle-track .asga-toggle-knob { background: #05030c; }
 body[data-asga-chrome="neon"] :is(.asga-bar-label, .asga-toggle-lbl) {
   font: 600 1.15rem/1 "Oswald", "Arial Narrow", clear-sans, sans-serif; font-stretch: condensed; text-transform: uppercase; letter-spacing: .1em;
 }
-body.asga-active[data-asga-chrome="neon"] .asga-count-title { color: var(--asga-menu-acc); text-shadow: 0 0 8px color-mix(in srgb, var(--asga-menu-acc) 55%, transparent); }
+body.asga-active[data-asga-chrome="neon"] .asga-count-title { color: var(--asga-ui-tk, var(--asga-menu-acc)); text-shadow: 0 0 8px color-mix(in srgb, var(--asga-menu-acc) 55%, transparent); }
 /* GitHub: its own inputs and buttons; the switch is GitHub's green unless an
    accent is picked. */
 body.asga-active[data-asga-chrome="gh"] .asga-count-title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; }
@@ -17631,7 +17842,7 @@ body.asga-active[data-asga-menu] .caMenu :is(.caMenuItem, .startupButton) { whit
 /* The page you are on is marked by color alone, the theme's accent, with no
    box around it; SpaceinvaderOne lights the letters. */
 body.asga-active[data-asga-menu] .caMenu .asga-menu-cur {
-  background: none !important; box-shadow: none !important; color: var(--asga-menu-mark, var(--asga-menu-acc)) !important; font-weight: 700;
+  background: none !important; box-shadow: none !important; color: var(--asga-menu-mark, var(--asga-ui-tk, #ff8c2f)) !important; font-weight: 700;
 }
 body.asga-active[data-asga-menu="gh"] .caMenu .asga-menu-cur::before { content: none; }
 body.asga-active[data-asga-menu="neon"] .caMenu .asga-menu-cur {
@@ -17663,9 +17874,9 @@ body.asga-active[data-asga-menu] .menuItems { translate: none; }
    panel is the theme's card face (surface, edge, corners, type); the accent
    marks Home, the page you are on and the entry under the cursor, the way
    the cards use it. ---- */
-body.asga-active[data-asga-menu] .caMenu .startupButton[data-category="new"] { color: var(--asga-menu-mark, var(--asga-menu-acc)); }
+body.asga-active[data-asga-menu] .caMenu .startupButton[data-category="new"] { color: var(--asga-menu-mark, var(--asga-ui-tk, #ff8c2f)); }
 body.asga-active[data-asga-menu] .caMenu .caMenuItem.caMenuEnabled:hover,
-body.asga-active[data-asga-menu] .caMenu .startupButton:hover { color: var(--asga-menu-mark, var(--asga-menu-acc)); }
+body.asga-active[data-asga-menu] .caMenu .startupButton:hover { color: var(--asga-menu-mark, var(--asga-ui-tk, #ff8c2f)); }
 
 /* Trading card: the dark face inside the silver frame */
 body.asga-active[data-asga-menu="tc"] { --asga-menu-fg: #e8e8e8; --asga-menu-mut: #9a9a9a; --asga-menu-line: #3a3a3a; }
@@ -17699,7 +17910,7 @@ body.asga-active[data-asga-chrome="poster"] { --asga-ch-bg: #1d1d1d; --asga-ch-l
 /* Game cartridge: the grey plastic shell, dark type pressed into it */
 body.asga-active[data-asga-menu="cart"] {
   --asga-menu-fg: #1f1e1c; --asga-menu-mut: #55524c; --asga-menu-line: rgba(0, 0, 0, .22);
-  --asga-menu-mark: color-mix(in srgb, var(--asga-menu-acc) 72%, #000);
+  --asga-menu-mark: var(--asga-ui-tc, #8a4a12);
 }
 body.asga-active[data-asga-menu="cart"] .menuItems {
   border-radius: 10px;
@@ -17728,7 +17939,7 @@ body.asga-active .asga-ct.ct-S2 .ct-neo > .ct-n2 { background: var(--ct-n); }
    entry under the cursor, like a focused GitHub control */
 body.asga-active[data-asga-menu="gh"][data-asga-acc] .menuItems { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--asga-menu-acc) 55%, #30363d); }
 body.asga-active[data-asga-menu="gh"][data-asga-acc] .caMenu .caMenuItem.caMenuEnabled:hover,
-body.asga-active[data-asga-menu="gh"][data-asga-acc] .caMenu .startupButton:hover { color: var(--asga-menu-acc); }
+body.asga-active[data-asga-menu="gh"][data-asga-acc] .caMenu .startupButton:hover { color: var(--asga-ui-tk, var(--asga-menu-acc)); }
 body.asga-active[data-asga-chrome="gh"][data-asga-acc] { --asga-ch-line: color-mix(in srgb, var(--asga-menu-acc) 45%, #30363d); }
 /* A picked accent recolors the cards (.asga-tint), so the side menu and the
    header's controls take the very same mix: one surface color across the
@@ -17757,6 +17968,13 @@ body.asga-active[data-asga-acc]:is([data-asga-chrome="tc"], [data-asga-chrome="m
 body.asga-active[data-asga-menu]:not([data-asga-menu="neon"]) .caMenu .startupButton[data-category="new"]:not(:hover) { color: var(--asga-menu-fg); }
 body.asga-active[data-asga-chrome]:not([data-asga-chrome="neon"]) .asga-count-title,
 body.asga-active[data-asga-chrome="gh"][data-asga-acc] .asga-count-title { color: var(--asga-ch-fg); }
+/* The heading and the toolbar's words sit on the page itself, not on the
+   theme's dark face, so on Unraid's light themes they take the page's ink. */
+:is(html.Theme--white, html.Theme--azure) body.asga-active[data-asga-chrome][data-asga-menu-t] .asga-count-title { color: var(--text-color, #1d1b1b); text-shadow: none; }
+:is(html.Theme--white, html.Theme--azure) body[data-asga-chrome] :is(.asga-bar-label, .asga-toggle-lbl, #asga-updated) { color: color-mix(in srgb, var(--text-color, #1d1b1b) 80%, transparent); }
+/* the sort arrow is drawn in Unraid's input edge color, which vanishes on a
+   dark control over a light page */
+html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome] .asga-sortbtn { --input-border-color: var(--asga-ch-fg); }
 
 /* Classic: the classic card itself, lit from the top on Unraid's own page
    color with its faint grey edge, so it follows every Unraid theme. A picked
@@ -17804,6 +18022,51 @@ body.asga-active .asga-cl-lbl > .ct-cn.ct-tab { padding: 5px 0 5px 2px; }
    with the words centered, so NEW, UPDATED and TRENDING tags line up. */
 body.asga-active .asga-ct:is(.ct-G, .ct-S1) .ct-cn.ct-tab { width: 132px; justify-content: center; padding: 0 8px; }
 body.asga-active .asga-ct:is(.ct-G, .ct-S1) .ct-cn.ct-shade { width: 142px; justify-content: center; padding: 0 8px 0 20px; }
+
+/* The accent as text and outlines (ctMarkMenu in inject.js): one tone per
+   surface, picked here because only the page knows its Unraid theme. -ui-t and
+   -ui-e sit on the page, the drawers and the dialogs; -ch-mark on the
+   toolbar's controls, which stay dark except on Classic. */
+body {
+  --asga-ui-t: var(--asga-ui-tk, #ff8c2f); --asga-ui-e: var(--asga-ui-ek, #ff8c2f);
+  --asga-ch-mark: var(--asga-ui-tk, #ff8c2f); --asga-upd-t: var(--asga-st-upd-t, #58a6ff); --asga-ch-upd: var(--asga-st-upd-t, #58a6ff);
+}
+:is(html.Theme--white, html.Theme--azure) body {
+  --asga-ui-t: var(--asga-ui-td, #8a4a12); --asga-ui-e: var(--asga-ui-ed, #ff8c2f); --asga-upd-t: var(--asga-st-upd-d, #1a5cc4);
+}
+:is(html.Theme--white, html.Theme--azure) body:is([data-asga-chrome="classic"], :not([data-asga-chrome])) { --asga-ch-mark: var(--asga-ui-td, #8a4a12); --asga-ch-upd: var(--asga-st-upd-d, #1a5cc4); }
+:is(html.Theme--white, html.Theme--azure) body[data-asga-menu="classic"] { --asga-menu-mark: var(--asga-ui-td, #8a4a12); }
+/* a card with its own dark face keeps the dark tone on a light page */
+:is(html.Theme--white, html.Theme--azure) .asga-ct:is(.ct-D1, .ct-G, .ct-S1) .asga-hit { color: var(--asga-ui-tk, #ff8c2f); }
+/* Install in an accent as dark as the dark cards, or as light as the light
+   ones, keeps its shape with an edge in that accent's readable tone */
+html:not(.Theme--white, .Theme--azure) body.asga-active .asga-faint-k .asga-install:not(.ct-S1 *),
+body.asga-active .asga-faint-k .asga-ct.ct-G .asga-install { border-color: var(--asga-card-accent-t); box-shadow: inset 0 0 0 1px var(--asga-card-accent-t); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active .asga-faint-l .asga-install:not(.ct-S1 *, .ct-G *) { border-color: var(--asga-card-accent-d); box-shadow: inset 0 0 0 1px var(--asga-card-accent-d); }
+
+/* Unraid's Gray and Azure themes print everything in one mid blue-gray
+   (#606e7f). The store fades its second-rank text from the text color, which
+   took it down to 1.3:1 there, so its own parts start from a stronger tone of
+   the same blue-gray. Unraid's header and footer keep theirs. */
+html.Theme--gray body.asga-active { --text-color: #c6d0dc; }
+html.Theme--azure body.asga-active { --text-color: #212a35; }
+:is(html.Theme--gray, html.Theme--azure) body.asga-active :is(#header, #menu, #footer) { --text-color: #606e7f; }
+
+/* Second-rank text that had been faded twice, by its color and by an opacity */
+body.asga-active .menuItems .caMenu > li:has(#caInstalledVersion),
+body.asga-active .menuItems .caMenu > li:has(+ li #caInstalledVersion) { opacity: .85; }
+body.asga-active[data-asga-menu] .menuItems .caMenu > li:has(#caInstalledVersion),
+body.asga-active[data-asga-menu] .menuItems .caMenu > li:has(+ li #caInstalledVersion),
+body.asga-active[data-asga-menu] .menuItems #caInstalledVersion { color: color-mix(in srgb, var(--asga-menu-fg) 85%, var(--asga-menu-mut)); }
+body[data-asga-chrome] #asga-updated { color: color-mix(in srgb, var(--asga-ch-mut) 65%, var(--asga-ch-fg)); }
+:is(html.Theme--white, html.Theme--azure) body[data-asga-chrome] #asga-updated { color: var(--text-color, #1d1b1b); opacity: .8; }
+body.asga-active .asga-tile-rep { color: color-mix(in srgb, var(--text-color, #f2f2f2) 72%, var(--background-color, #1d1b1b)); }
+body.asga-active .asga-ct.ct-C1 .ct-laurel { color: #fff0c2; text-shadow: 0 0 3px rgba(0,0,0,.75), 0 1px 2px rgba(0,0,0,.75); }
+body.asga-active .asga-ct.ct-G .ct-sb b.ct-sb-s { color: #1f2328; text-shadow: none; }
+body.asga-active .asga-ct.ct-A1 .ct-coll :is(.ct-il, .ct-rep) { opacity: 1; }
+body.asga-active .asga-ct.ct-A1 .ct-coll { text-shadow: 0 1px 2px rgba(0,0,0,.55); }
+body.asga-active .asga-ct.ct-A1 .ct-stg,
+body.asga-active .asga-ct.ct-A1 .ct-hp small { color: rgba(20,18,18,.9); }
 ]]>
 </INLINE>
 </FILE>

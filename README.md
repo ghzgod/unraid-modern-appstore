@@ -20,9 +20,14 @@ Pick a theme in the settings drawer (the gear at the top right of the Apps page)
 | **Medal ribbon** ![Medal ribbon](screenshots/theme-medal-ribbon.png) | **Medal ribbon, corner tab** ![Medal ribbon with corner tab](screenshots/theme-medal-ribbon-corner-tab.png) |
 | **Medal citation** ![Medal citation](screenshots/theme-medal-citation.png) | **Medal citation, corner tab** ![Medal citation with corner tab](screenshots/theme-medal-citation-corner-tab.png) |
 | **Movie poster** ![Movie poster](screenshots/theme-movie-poster.png) | **Game cartridge** ![Game cartridge](screenshots/theme-game-cartridge.png) |
-| **App facts** ![App facts](screenshots/theme-app-facts.png) | |
+| **App facts** ![App facts](screenshots/theme-app-facts.png) | **GitHub** ![GitHub](screenshots/theme-github.png) |
+| **SpaceinvaderOne** ![SpaceinvaderOne](screenshots/theme-spaceinvaderone.png) | **SpaceinvaderOne V2** ![SpaceinvaderOne V2](screenshots/theme-spaceinvaderone-v2.png) |
 
-Every theme marks a card as **New** (added in the past 7 days), **Updated** (in the past 7 days), **Trending** (top 5% of stars gained this week) or **Rising** (star pace at least twice its usual), each in its own style. New and Updated get a thin white ring when they happened since your last visit.
+The SpaceinvaderOne themes redraw each app's logo as a neon sign, traced in your browser. App Logos in Settings switches between the theme's logo, a framed version, or the app's own icon.
+
+Every theme marks a card as **New** (added in the past 7 days), **Updated** (in the past 7 days), **Trending** (top 5% of stars gained this week) or **Rising** (star pace at least twice its usual), each in its own style.
+
+The status label sits in the theme's own spot, a shaded corner or a corner tab (Settings, Status Label), at the same size on every card.
 
 ![The settings drawer](screenshots/settings-drawer.png)
 
@@ -47,7 +52,7 @@ Then set your token at **Settings → Utilities → Unraid Modern App Store**.
 
 ## What you get
 
-- **A card grid** with the app icon, maintainer, categories and a three-line description. The strip across the top of each card is tinted in the app's own icon colour and carries the app's facts: GitHub stars, Docker pulls, last update and the date it was added to the store, each with its own colour. Unraid, Official, Beta, Privileged and Not compatible apps are flagged beside the name, incompatible apps can be hidden from Settings, and so can apps written in languages you choose (detected from the card's own text).
+- **A card grid** with the app icon, maintainer, categories and a three-line description. The strip across the top of each card is tinted in the app's own icon color and carries the app's facts: GitHub stars, Docker pulls, last update and the date it was added to the store, each with its own color. Unraid, Official, Beta, Privileged and Not compatible apps are flagged beside the name, incompatible apps can be hidden from Settings, and so can apps written in languages you choose (detected from the card's own text).
 - **Maintainer standing** beside every maintainer's name: how many templates they publish and the GitHub stars across them.
 - **Pull counts** are dropped for apps built on an official base image (nginx, redis, postgres), where the figure belongs to the base image rather than the app.
 - **Sorting that works across the whole catalog**, with real pagination, search and category filtering.
@@ -55,7 +60,7 @@ Then set your token at **Settings → Utilities → Unraid Modern App Store**.
 - **A restyled Info drawer**, with the description, details and maintainer as one column of cards, and a built-in screenshot lightbox. The maintainer's own drawer lists their apps as the same cards the store uses.
 - **A Modern view toggle** in the toolbar to hand the page back to Community Applications at any time.
 - **Cards per row** is a setting (2 to 8). A narrower window shows as many as fit.
-- **Card themes**, an accent colour, app name case (theme default, as written, ALL CAPS, Title Case, lowercase) and a switch to turn off card animations.
+- **Card themes**, an accent color, app name case (theme default, as written, ALL CAPS, Title Case, lowercase) and a switch to turn off card animations.
 
 ## How the trending windows work
 
@@ -96,6 +101,6 @@ Only its own directories:
 
 Settings, the plugin and the RAM caches are removed on uninstall; appdata is left in place. It never writes to any Community Applications path.
 
-## Licence
+## License
 
 MIT
