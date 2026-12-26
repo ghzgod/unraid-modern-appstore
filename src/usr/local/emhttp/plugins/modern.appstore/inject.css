@@ -3,14 +3,14 @@
 /* When our own grid is active, hide CA's grid + its own controls: its tile
    area, its native "Sort By" row, and its "Results Per Page" button (our grid
    has its own sort dropdown and pagination). They return when the view is off. */
-body.asga-active #templates_content { display: none !important; }
-body.asga-active #sortIconArea { display: none !important; }
-body.asga-active #maxPerPage { display: none !important; }
+body.asga-active:not(.asga-caview) #templates_content { display: none !important; }
+body.asga-active:not(.asga-caview) #sortIconArea { display: none !important; }
+body.asga-active:not(.asga-caview) #maxPerPage { display: none !important; }
 /* CA writes the current view name (e.g. "Pinned Apps") into a toolbar category
    label; our own title covers that, so hide CA's to avoid a run-together line. */
 body.asga-active .categoryLine { display: none !important; }
 /* our grid replaces CA's render, so CA's page spinner has nothing to wait for */
-body.asga-active .spinner.fixed { display: none !important; }
+body.asga-active:not(.asga-caview) .spinner.fixed { display: none !important; }
 /* CA's DockerHub and Apps buttons switch its own search between the store and
    DockerHub, and both render into the grid we replace, so neither does anything
    here. They are also the one pair CA never manages to keep down on its own:
@@ -23,9 +23,30 @@ body.asga-active .templateSearch { display: none !important; }
 /* The Docker and Plugins rows nested under Installed Apps and Previous Apps.
    CA opens them only once their parent is clicked, but nothing in its CSS says
    so, so they too paint and then vanish. Our grid renders Installed Apps
-   itself, and Previous Apps hands the page back to CA, which un-classes the
-   body and shows its own menu again. */
-body.asga-active .caMenu li.subCategory { display: none !important; }
+   itself. Previous Apps and Action Centre are CA's own lists: .asga-caview
+   shows them in place of the grid, inside the same menu and toolbar. */
+body.asga-active:not(.asga-caview) .caMenu li.subCategory,
+body.asga-active .caMenu li.caHomeSectionsMenu { display: none !important; }
+body.asga-active .caMenu li.subCategory { margin: 0; padding: 0 0 0 14px; }
+/* CA's own toolbar button and list line up with ours */
+/* drawn like the gear beside it */
+body.asga-caview .searchArea #maxPerPage {
+  box-sizing: border-box; height: 36px; line-height: 34px; padding: 0 12px; margin: 0 178px 0 auto; white-space: nowrap; font-size: 12px;
+  border: 1px solid var(--asga-ch-line, rgba(127, 127, 127, 0.3)) !important; border-radius: var(--asga-ch-r, 8px);
+  background: var(--asga-ch-bg, rgba(127, 127, 127, 0.08)) !important; color: var(--asga-ch-fg, inherit) !important; cursor: pointer;
+}
+body.asga-caview .searchArea #maxPerPage:hover { border-color: var(--asga-ch-mark, var(--asga-ui-t, #ff8c2f)) !important; background: color-mix(in srgb, var(--asga-menu-acc, var(--asga-ui, #ff8c2f)) 14%, var(--asga-ch-bg, transparent)) !important; color: var(--asga-ch-mark, var(--asga-ui-t, #ff8c2f)) !important; }
+/* here the toolbar is one flowing row: it keeps its place left of the switch
+   without moving it */
+@media (max-width: 1200px) {
+  body.asga-caview .searchArea { position: relative; }
+  body.asga-caview .searchArea #maxPerPage { position: absolute; right: 178px; margin: 7px 0 0; }
+}
+/* newer CA keeps its sort button and count in the toolbar row: they end
+   where our two controls begin */
+@media (min-width: 1201px) { body.asga-caview:not(.asga-pagescroll) .searchArea .caSearchRowMain { box-sizing: border-box; padding-right: 172px; } }
+@media (max-width: 1024px) { body.asga-caview .searchArea #maxPerPage { display: none !important; } }
+@media (min-width: 1025px) { body.asga-caview.asga-pagescroll :is(#sortIconArea, #templates_content) { margin-left: 10px; } }
 
 /* The rules above only take effect once inject.js has classed the body, by
    which time CA's stock grid and controls have already painted and then
@@ -116,7 +137,9 @@ html:not(.Theme--legacyOS) body.asga-active .asga-bar { display: contents; }
    relative and only as wide as its content, which would otherwise become the
    toggle's containing block. */
 html:not(.Theme--legacyOS) #searchFilter { position: static; }
-/* 154px: the gear's own 22px inset, plus three 36px boxes (the help button,
+/* --asga-bar-x is the width of CA's own buttons at this end of the row, which
+   newer CA versions have (syncScroll in inject.js); 0 where there are none.
+   154px: the gear's own 22px inset, plus three 36px boxes (the help button,
    the update glyph and the gear) and three 8px gaps between them.
    These offsets are the layout WITHOUT the update glyph, which is the state
    nearly every page load is in, so the toggle clears two icons at
@@ -125,15 +148,15 @@ html:not(.Theme--legacyOS) #searchFilter { position: static; }
    every server already running the current version. The .asga-has-update
    rules further down step both controls out by one icon, and only then. */
 html:not(.Theme--legacyOS) .asga-toggle {
-  position: absolute; right: 66px; top: 31px; transform: translateY(-50%);
+  position: absolute; right: calc(66px + var(--asga-bar-x, 0px)); top: 31px; transform: translateY(-50%);
   margin: 0;
 }
-html:not(.Theme--legacyOS) .asga-bar.asga-has-update .asga-toggle { right: 110px; }
+html:not(.Theme--legacyOS) .asga-bar.asga-has-update .asga-toggle { right: calc(110px + var(--asga-bar-x, 0px)); }
 /* The gear takes the seat the toggle used to hold, on the grid's right edge.
    Both it and the help button beside it are pinned the same way in both view
    states, so neither moves when the view is switched. */
 html:not(.Theme--legacyOS) .asga-settings {
-  position: absolute; right: 22px; top: 31px; transform: translateY(-50%);
+  position: absolute; right: calc(22px + var(--asga-bar-x, 0px)); top: 31px; transform: translateY(-50%);
   display: inline-flex; align-items: center; justify-content: center;
   width: 36px; min-width: 36px; height: 36px; box-sizing: border-box;
   border: 1px solid rgba(127, 127, 127, 0.3);
@@ -152,7 +175,7 @@ html:not(.Theme--legacyOS) .asga-settings:focus-visible { outline: 2px solid var
    the update color at rest while the help and settings glyphs on either side of
    it stay muted until hovered. */
 html:not(.Theme--legacyOS) .asga-update {
-  position: absolute; right: 66px; top: 31px; transform: translateY(-50%); margin: 0;
+  position: absolute; right: calc(66px + var(--asga-bar-x, 0px)); top: 31px; transform: translateY(-50%); margin: 0;
   display: none; align-items: center; justify-content: center;
   width: 36px; min-width: 36px; height: 36px; box-sizing: border-box;
   border: 1px solid rgba(127, 127, 127, 0.3);
@@ -175,7 +198,7 @@ html:not(.Theme--legacyOS) .asga-help {
      picks up. That margin shifted this 12px left of its own right, which is
      what used to close its gap to the gear and push it under the toggle;
      the same reasoning holds at this button's current 110px offset. */
-  position: absolute; right: 66px; top: 31px; transform: translateY(-50%); margin: 0;
+  position: absolute; right: calc(66px + var(--asga-bar-x, 0px)); top: 31px; transform: translateY(-50%); margin: 0;
   display: inline-flex; align-items: center; justify-content: center;
   width: 36px; min-width: 36px; height: 36px; box-sizing: border-box;
   padding: 0; border: 1px solid rgba(127, 127, 127, 0.3);
@@ -212,7 +235,7 @@ html.Theme--legacyOS .asga-update {
    display would have won over any of this, and hiding it without moving its
    neighbours is exactly what left the hole. */
 html:not(.Theme--legacyOS) .asga-bar.asga-has-update .asga-update { display: inline-flex; }
-html:not(.Theme--legacyOS) .asga-bar.asga-has-update .asga-help { right: 110px; }
+html:not(.Theme--legacyOS) .asga-bar.asga-has-update .asga-help { right: calc(110px + var(--asga-bar-x, 0px)); }
 html.Theme--legacyOS .asga-bar.asga-has-update .asga-update { display: inline-flex; }
 .asga-settings svg, .asga-help svg, .asga-update svg { width: 16px; height: 16px; }
 .asga-settings svg, .asga-help svg { fill: currentColor; }
@@ -226,7 +249,7 @@ html.Theme--legacyOS .asga-bar.asga-has-update .asga-update { display: inline-fl
    size came entirely from the browser's own auto-fit against its widest
    option, and past 100% zoom that auto-fit can land a hair short of the
    glyphs it is supposed to hold, clipping the tail of the longest entry
-   ("Most Stars Gained (past 30 days)") past the border. auto keeps the
+   ("Monthly Stars") past the border. auto keeps the
    browser's own fit as the normal case; the floor and the ceiling either
    side of it are what stop that fit landing short or ballooning past a
    sensible width once auto is forced to make a decision either way. */
@@ -390,8 +413,10 @@ body.asga-drawer-open { overflow: hidden; }
   border-bottom: 1px solid rgba(127, 127, 127, 0.25);
 }
 .asga-settings-section:first-child { margin-top: 6px; }
-.asga-settings-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.asga-settings-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .asga-settings-row > .asga-settings-field, .asga-settings-row > .asga-settings-field:first-child { min-width: 0; margin-top: 12px; }
+/* a phone gives every field its own row */
+@media (max-width: 440px) { .asga-settings-row { grid-template-columns: 1fr; } }
 .asga-settings-switchrow > .asga-switch-state { display: none !important; }
 .asga-settings-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 34px; margin-top: 4px; }
 .asga-settings-switchlabel { font-size: 1.3rem; cursor: pointer; }
@@ -400,7 +425,7 @@ body.asga-drawer-open { overflow: hidden; }
 .asga-settings-haslabelhelp:hover, .asga-settings-haslabelhelp:focus-visible { text-decoration: underline dotted; text-underline-offset: 4px; outline: none; }
 .asga-settings-help-text { margin: 2px 0 8px; font-size: 1.2rem; line-height: 1.45; opacity: .7; max-width: 60ch; }
 .asga-settings-help-text[hidden] { display: none !important; }
-.asga-settings-langfield[hidden] { display: none !important; }
+.asga-settings-langfield[hidden], .asga-settings-field[hidden], .asga-settings-switchrow[hidden] { display: none !important; }
 .asga-settings-selectbtn.asga-settings-placeholder { color: color-mix(in srgb, var(--text-color, #f2f2f2) 55%, transparent) !important; }
 /* the language list: the sort menu, with a check trailing each chosen entry
    so a multi-pick reads at a glance; every entry reserves the check's width,
@@ -542,6 +567,8 @@ body.dark .asga-settings-select { color-scheme: dark; }
 .asga-settings-foot .asga-settings-apply:hover { border-color: color-mix(in srgb, var(--asga-ui, #ff8c2f) 82%, #fff); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 82%, #fff); color: var(--asga-ui-ink, #17140f); }
 .asga-settings-foot .asga-settings-apply:focus-visible,
 .asga-settings-foot .asga-settings-refreshbtn:focus-visible, .asga-settings-help .asga-settings-helpbtn:focus-visible { outline: 2px solid var(--asga-ui-t, #ff8c2f); outline-offset: 2px; }
+/* locked until the saved values arrive (settingsLock), dimmed like Apply */
+.asga-drawer-body[inert] { opacity: 0.5; }
 .asga-settings-foot .asga-settings-apply:disabled,
 .asga-settings-foot .asga-settings-refreshbtn:disabled, .asga-settings-help .asga-settings-helpbtn:disabled { opacity: 0.5; cursor: default; }
 .asga-settings-status { flex: 1 1 100%; order: -1; font-size: 1.1rem; opacity: 0.7; }
@@ -569,8 +596,14 @@ body.dark .asga-settings-select { color-scheme: dark; }
    the box's corner curves away and a letter flush with it looks hung out. */
 .asga-count { margin: 6px 2px 16px 0; }
 /* CA makes the content column a scroll box; the heading is pulled up level
-   with the menu, past that box's top, which cut the tops off its letters */
-body.asga-active .mainArea { overflow: visible !important; min-width: 0; }
+   with the menu, past that box's top, which cut the tops off its letters.
+   Newer CA versions pin the column and really scroll inside it, so the box is
+   only opened where the page itself scrolls (syncScroll in inject.js). */
+body.asga-active .mainArea { min-width: 0; }
+body.asga-active.asga-pagescroll .mainArea { overflow: visible !important; }
+/* The pinned column starts under the search band, however many rows the band
+   wraps onto (--asga-main-top, syncScroll). */
+body.asga-active:not(.asga-pagescroll) .mainArea { top: max(-1rem, var(--asga-main-top, -1rem)) !important; bottom: 1rem; height: auto !important; }
 .asga-count-title { font-size: 1.6rem; font-weight: 700; color: var(--text-color, inherit); }
 .asga-count-sub { font-size: 1.05rem; opacity: 0.8; }
 .asga-empty { grid-column: 1 / -1; padding: 80px 8px; font-size: 1.3rem; opacity: 0.7; text-align: center; }
@@ -849,6 +882,11 @@ body.asga-active {
   font-size: clamp(12px, calc(var(--cw) * 0.031), 15px); line-height: 1.4;
   color: color-mix(in srgb, var(--text-color, #f2f2f2) 72%, var(--background-color, #1d1b1b));
 }
+/* badges fitTitles() moved down from beside a long name: at the row's end, and
+   no taller than the row, so the header keeps its height */
+.asga-tile-byline:has(> .asga-flag) { overflow: visible; }
+.asga-tile-byline > .asga-flag { margin: -4px 0 -4px auto; }
+.asga-tile-byline > .asga-flag + .asga-flag { margin-left: 0; }
 .asga-tile-catline { margin-top: 1px; }
 /* The gap sits between the mark and its text, and nowhere else. A flex gap
    applies between EVERY child, so on the category row it also pushed the two
@@ -938,34 +976,18 @@ body.asga-active {
   display: inline-flex; align-items: center; flex: 0 0 auto;
   font-size: clamp(9px, calc(var(--cw) * 0.024), 11px); font-weight: 600; line-height: 1;
   letter-spacing: 0.04em;
-  padding: 4px 7px; border-radius: 6px; border: 1px solid transparent;
+  /* the last letter carries its spacing too; the indent evens the two sides */
+  text-indent: 0.04em;
+  padding: 4px; border-radius: 6px; border: 1px solid transparent;
   white-space: nowrap;
 }
 .asga-flag-official {
   color: #8ed9a0; background: rgba(106, 196, 127, 0.14); border-color: rgba(106, 196, 127, 0.35);
 }
-/* Unraid's own orange, the one place the accent names a fact rather than a
-   control, because the brand colour is what says Unraid. */
-.asga-flag-unraid {
-  color: #ff8c2f; background: rgba(255, 140, 47, 0.14); border-color: rgba(255, 140, 47, 0.35);
-}
-.asga-flag-beta {
-  color: #ffc04d; background: rgba(240, 165, 0, 0.14); border-color: rgba(240, 165, 0, 0.35);
-}
-/* 114 apps hand their container elevated access to the host, and Community
-   Applications carries a moderator comment on only 273 templates out of the
-   whole catalog, so most of those 114 said nothing about it anywhere the
-   reader would see before landing here. Same amber as Beta: both are a
-   caution about the template rather than a fact about the app's identity. */
-.asga-flag-priv {
-  color: #ffc04d; background: rgba(240, 165, 0, 0.14); border-color: rgba(240, 165, 0, 0.35);
-}
-/* The one red on the card, and it means exactly what the old note said:
-   this template cannot be installed on this Unraid version. Same red as
-   the Docker-down note so the two reasons read as the same kind of fact. */
-.asga-flag-xc {
-  color: #ff9d8f; background: rgba(224, 92, 74, 0.14); border-color: rgba(224, 92, 74, 0.35);
-}
+/* The other badges take their colors further down, matched to this one. Unraid
+   wears its own orange. Beta and Privileged share an amber: both are a caution
+   about the template, not a fact about the app's identity. Not compatible is
+   the one red on the card, the same red as the Docker-down note. */
 /* Docker's own brand blue, which is why it is allowed to sit alongside this
    card's own palette: it names a real external mark, not a second in-house
    hue. */
@@ -1344,6 +1366,17 @@ html:not(.Theme--legacyOS) body.asga-active #searchFilter { margin-top: 0; width
    the one tall item stretching the card's flex line */
 html:not(.Theme--legacyOS) body.asga-active .asga-sortwrap { margin-left: 16px; flex: none; height: 36px; }
 html:not(.Theme--legacyOS) body.asga-active #searchFilter .awesomplete { flex: none; }
+/* Newer CA versions: its row of search suggestions stays away, as the grid
+   already filters while you type, and the clear button keeps its place while
+   hidden so the box does not grow with the first letter. */
+body.asga-active .caInlineStripWrap,
+body.asga-active .caInlineCaret,
+body.asga-active:not(.asga-caview) .ca_displayCount { display: none !important; }
+body.asga-active #searchFilter .caInlineSearchClear.ca_hide { display: inline !important; visibility: hidden; }
+@media (min-width: 768px) {
+  body.asga-active #searchFilter .caDesktopSearchInline { height: 36px; box-sizing: border-box; }
+  body.asga-active .searchArea .caSearchRowButtons { align-self: flex-start; min-height: 36px; align-items: center; }
+}
 body.asga-active #searchBox { margin-bottom: 0; }
 /* CA's magnifier is an inline span whose 11px of vertical padding only becomes a
    real box once it is a flex item, where it alone made the row 55px tall */
@@ -1424,6 +1457,12 @@ html:not(.Theme--legacyOS) body.asga-active .searchSubmit:hover { border-color: 
     flex: 1 1 auto; min-width: 0; margin-left: 0;
   }
   html:not(.Theme--legacyOS) body.asga-active #searchFilter .searchSubmit { margin-right: 14px; }
+}
+/* From 961 to 1200 a shorter search box and no time stamp keep every control
+   on one line, so the heading stays level with the menu. */
+@media (min-width: 961px) and (max-width: 1200px) {
+  html:not(.Theme--legacyOS) body.asga-active #searchBox { width: 220px; }
+  html:not(.Theme--legacyOS) body.asga-active .asga-updated { display: none; }
 }
 /* Below 960 the toolbar is three lines: the search box across the whole
    row, then the sort control alone on the line under it, then the toggle on
@@ -1638,6 +1677,19 @@ body.asga-active .menuItems.menuAdjust { margin-top: -46px; position: relative; 
 html:not(.Theme--legacyOS) body.asga-active .menuItems.menuAdjust { margin-top: 0; }
 @media (min-width: 1025px) {
   html:not(.Theme--legacyOS) body.asga-active .menuItems.menuAdjust { margin-top: -51px; }
+  /* Pinned: the menu stays beside the grid as it scrolls, on the search box's
+     line, and never runs under the footer (alignMenuGap sets both values). */
+  html:not(.Theme--legacyOS) body.asga-active .menuItems.menuAdjust {
+    position: sticky; top: var(--asga-menu-top, 0px); bottom: auto; height: auto;
+    max-height: var(--asga-menu-max, none); overflow: hidden; overflow-y: var(--asga-menu-of, hidden); scrollbar-width: none;
+    /* the column ends a little above the page's end; without this the last
+       stretch of scrolling would pull the menu off the search box's line */
+    margin-bottom: -24px;
+  }
+  /* a list taller than its room fades out where it goes on, instead of a bar */
+  html:not(.Theme--legacyOS) body.asga-active .menuItems.menuAdjust.asga-menu-more {
+    -webkit-mask-image: linear-gradient(#000 calc(100% - 36px), transparent); mask-image: linear-gradient(#000 calc(100% - 36px), transparent);
+  }
 }
 /* The menu is pinned while the grid scrolls past it. CA leaves it in normal
    flow, so on a page of ninety-six cards it scrolls away and changing category
@@ -1651,11 +1703,10 @@ html:not(.Theme--legacyOS) body.asga-active .menuItems.menuAdjust { margin-top: 
    max-height and overflow keep a long category list usable. Without them a menu
    taller than the window pins with its foot off the bottom and the entries down
    there cannot be reached at all, since the page scroll no longer moves it.
-   Scoped to legacyOS and to the nav-top themes. On 7.2 CA positions this element
-   itself. On the sidebar themes (azure and gray) --search-area-top is 0, so the
-   pinned menu would sit under Unraid's own fixed header instead of below it, and
-   there is no way to confirm the right offset for them from a nav-top server.
-   Those themes keep CA's ordinary scrolling menu.
+   This rule is the 7.1 one, for its nav-top themes; 7.2 and later are pinned by
+   the rule above. On 7.1's sidebar themes (azure and gray) --search-area-top is
+   0, so the pinned menu would sit under Unraid's own fixed header; those keep
+   CA's ordinary scrolling menu.
    The reserved space is the band's offset plus 4rem: Unraid's #footer is fixed
    to the bottom of the viewport (default-base.css:531), so a max-height that
    only counts the top would run the menu's last entries underneath it, where
@@ -1692,6 +1743,64 @@ html.Theme--legacyOS.Theme--nav-top body.asga-active .menuItems.menuAdjust {
    and margins at every width, and its controls wrap inside it. */
 
 body.asga-active .caMenu { margin: 0; padding: 0; }
+/* One list in four groups. CA splits the menu over three lists, with All Apps
+   and Repositories under the categories, an empty row between them, and its
+   version in the middle of the last one. The lists are dissolved into one
+   column and ordered: Home; the places (all apps, repositories, your own);
+   the categories; CA's own pages with its version last. Order only, so CA can
+   refill or relabel any entry without this noticing. */
+body.asga-active .menuItems:not(.menuItemsHidden) { display: flex; flex-direction: column; align-items: stretch; }
+body.asga-active .menuItems > .caMenu,
+body.asga-active .menuItems > #category_list:not([style*="none"]),
+body.asga-active .menuItems > #category_list > .caMenu { display: contents; }
+body.asga-active .menuItems li { flex: none; }
+/* Narrow windows: the menu opens over the page, under the toolbar, and
+   scrolls by itself. drawerTop() in inject.js gives it its place. */
+@media (max-width: 1024px) {
+  body.asga-active .menuItems.menuShowing { position: fixed; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; box-sizing: border-box; width: max-content; min-width: 140px; }
+  body.asga-active .menuItems.menuAdjust.menuShowing { top: var(--asga-drawer-top, 20px); max-height: calc(100vh - var(--asga-drawer-top, 20px) - 12px); max-height: calc(100dvh - var(--asga-drawer-top, 20px) - 12px); }
+}
+body.asga-active .menuItems > .caMenu > li { order: 12; }
+body.asga-active .menuItems > .caMenu > li:is(.startupButton, #tryCABeta, .caInstallUpdate) { order: 0; }
+body.asga-active .menuItems > .caMenu > .startupButton ~ li:has(> hr) { order: 1; }
+body.asga-active .menuItems > .caMenu:first-of-type > li:has(> hr):last-child { order: 20; }
+body.asga-active .menuItems > #category_list > .caMenu > li { order: 30; }
+body.asga-active .menuItems > #category_list ~ .caMenu > li { order: 42; }
+body.asga-active .menuItems > #category_list ~ .caMenu > li:is(.allApps, .caRepositoryMenu) { order: 10; }
+/* !important: CA sets a display on these inline as it switches pages */
+body.asga-active .menuItems > #category_list ~ .caMenu > li:has(> hr) { display: none !important; }
+body.asga-active .menuItems > #category_list ~ .caMenu > .caRepositoryMenu + li:has(> hr) { display: list-item !important; order: 40; }
+/* Every gap in the menu is the gap between two labels, letters to letters.
+   over and under are what a row leaves free above and below its letters
+   (--asga-ink-*, measured by menuInk); a divider, the version and the panel's
+   foot each add only what is missing. The first divider's place is the search
+   box's bottom edge (alignMenuGap), so only its lower margin is set here. */
+body.asga-active .menuItems {
+  --asga-row-over: calc(var(--asga-ink-a, 5px) + 3px);
+  --asga-row-under: calc(var(--asga-ink-b, 5px) + 4px);
+}
+/* Beside the grid the rows are fitted to the window (pinMenu): one height in
+   whole pixels, all of it line height. asga-row-x hands out the last few
+   spare pixels, one a row from the top. */
+body.asga-active .menuItems.asga-menu-fit { --asga-row-over: var(--asga-ink-a, 5px); --asga-row-under: var(--asga-ink-b, 5px); }
+body.asga-active .menuItems.asga-menu-fit .caMenu :is(.caMenuItem, .startupButton) { line-height: var(--asga-menu-row) !important; padding-top: 0; padding-bottom: 0; margin-bottom: 0; }
+body.asga-active .menuItems.asga-menu-fit li.asga-row-x { margin-bottom: 1px !important; }
+/* height: CA gives its rules a pixel of their own below the line */
+body.asga-active .menuItems > .caMenu > li > hr { height: 0 !important; min-height: 0; padding: 0; margin: var(--asga-row-over) 0 var(--asga-row-under) !important; }
+/* the two dividers between groups: a hairline */
+body.asga-active .menuItems > .caMenu:first-of-type > li:has(> hr):last-child > hr,
+body.asga-active .menuItems > #category_list ~ .caMenu > .caRepositoryMenu + li:has(> hr) > hr {
+  height: 0; border: 0; border-top: 1px solid var(--asga-menu-line, color-mix(in srgb, currentColor 25%, transparent)); box-shadow: none;
+}
+body.asga-active .menuItems > .caMenu > li:has(+ li > #caInstalledVersion),
+body.asga-active .menuItems > .caMenu > .caMenuLogo { display: none; }
+body.asga-active .menuItems > .caMenu > li:has(> #caInstalledVersion) { order: 50; margin-top: calc(var(--asga-row-over) - var(--asga-ink-va, 4px)); font-size: 1.2rem; }
+body.asga-active .menuItems #caInstalledVersion::before { content: "CA "; }
+body.asga-active .menuItems > .caMenu > li.ca_center:has(> a) { order: 51; margin: calc(var(--asga-row-over) + var(--asga-row-under) - var(--asga-ink-va, 4px) - var(--asga-ink-vb, 4px)) 0 0; text-align: left; font-size: 1.2rem; }
+body.asga-active .menuItems > .caMenu > li.ca_center > a { padding: 0; margin: 0; }
+/* Support is a link inside an entry; the entry gives up its own padding */
+body.asga-active .menuItems .caMenuItem:has(> a.caMenuItem) { padding: 0; width: auto; }
+body.asga-active .menuItems .caMenuItem > a.caMenuItem { margin: 0; }
 /* fit-content rather than a full-width block: filling the column wraps the
    longer category names onto two lines, and a highlight that hugs its label
    reads better than one that runs to the column edge. It has to stay a block
@@ -1699,10 +1808,15 @@ body.asga-active .caMenu { margin: 0; padding: 0; }
 body.asga-active .caMenu .caMenuItem,
 body.asga-active .caMenu .startupButton {
   display: block; width: fit-content; max-width: 100%;
-  padding: 3px 8px; margin: 1px 0 1px -8px;
+  padding: 3px 8px; margin: 0 0 1px -8px;
   border-radius: 6px; line-height: 1.4; cursor: pointer;
   transition: background 0.12s ease, color 0.12s ease;
 }
+/* CA's own mark stays on the entry it last opened; ours says where you are */
+body.asga-active .caMenu .selectedMenu:not(.asga-menu-cur) { font-weight: 400; }
+/* a window too short even for that: pinMenu() makes the text smaller */
+body.asga-active .menuItems.asga-menu-small .caMenu :is(.caMenuItem, .startupButton) { font-size: var(--asga-menu-fs) !important; }
+body.asga-active:is([data-asga-menu="medal"], [data-asga-menu="poster"]) .menuItems.asga-menu-small .caMenu .startupButton { font-size: 1.15rem !important; }
 body.asga-active .caMenu .caMenuItem:hover,
 body.asga-active .caMenu .startupButton:hover {
   background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); color: var(--asga-ui-t, #ff8c2f);
@@ -1729,6 +1843,15 @@ body.asga-active .caMenu li:has(+ li > #caInstalledVersion) {
 body.asga-active .caMenu li:has(+ li > #caInstalledVersion) {
   margin-right: 5px; letter-spacing: 0.06em;
 }
+
+/* CA dims its header, tabs and grid while a drawer is open, but not the side
+   menu or the toolbar. They dim the same way here (CA's own .dim values). The
+   toolbar's parts dim, not its band: the band is solid so cards cannot show
+   through it while the page is scrolled. On narrow windows CA may dim an
+   element around them, and then nothing is dimmed twice. */
+body.asga-active :is(.menuItems, .searchArea > *) { transition: opacity 0.25s, filter 0.25s; }
+body.asga-active.body_sidebarScroll :is(.menuItems, .searchArea > *):not(.dim *) { opacity: 0.5; filter: grayscale(100%); }
+@media (prefers-reduced-motion: reduce) { body.asga-active :is(.menuItems, .searchArea > *) { transition: none; } }
 
 /* ===== modern Info drawer =====
    CA populates its own right-slide sidebar (#sidenavContent) when a tile is
@@ -2125,7 +2248,11 @@ body.asga-active .popupRepoDescription,
 body.asga-active .popupRepoDescription *,
 body.asga-active .donateArea,
 body.asga-active .donateArea * { color: var(--asga-fg) !important; }
-body.asga-active .popupDescription a { color: var(--asga-accent) !important; text-decoration: underline; }
+body.asga-active .popupDescription a,
+body.asga-active #sidenavContent a.asga-textlink { color: var(--asga-accent) !important; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; cursor: pointer; }
+body.asga-active .popupDescription a:hover,
+body.asga-active #sidenavContent a.asga-textlink:hover { color: var(--asga-fg) !important; }
+body.asga-active #sidenavContent a.asga-textlink:focus-visible { outline: 2px solid var(--asga-accent); outline-offset: 2px; border-radius: 2px; }
 /* CA runs readmore.js over this block: it clamps the text to a fixed height and
    hangs a SHOW MORE toggle underneath. The drawer already scrolls, so that is a
    click that buys nothing. The clamp height is kept, the text scrolls inside it,
@@ -2345,6 +2472,20 @@ body.asga-active .donateArea {
   background: var(--asga-surface);
 }
 body.asga-active .repoDonateText { font-size: 1.3rem; line-height: 1.5; }
+/* A phone has no room for the picture and four buttons in one row, and the row
+   ran off the card. There the buttons wrap under the picture and the name. */
+@media (max-width: 560px) {
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) { display: flex; flex-wrap: wrap; gap: 10px; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) .popupAuthorTitle { flex: 1 0 100%; order: 0; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) .popupAuthorIcon { order: 1; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) .popupAuthor { order: 2; flex: 1 1 calc(100% - 80px); min-width: 0; align-self: center; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) > .caButton.repoPopup { order: 3; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) > .caButton.ca_repoSearchPopUp { order: 4; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) > .caButton.ca_favouriteRepo { order: 5; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) > .donateDiv { order: 6; }
+  body.asga-active .popupInfoLeft:has(.popupAuthorTitle) > .donateText { order: 7; flex: 1 0 100%; }
+}
+
 
 /* Screenshots strip. CA lays these out as inline-block thumbnails at a fixed
    height with a trailing right margin, so the row ends wherever the last image
@@ -2799,6 +2940,15 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
 }
 .asga-modal-body p:last-child { margin: 0; }
 .asga-modal-body p.asga-modal-break { margin-top: 14px; }
+/* the address an external link leads to, its site picked out */
+.asga-modal-url {
+  margin-top: 14px; padding: 10px 12px; border: 1px solid rgba(127, 127, 127, 0.3); border-radius: 8px;
+  background: rgba(127, 127, 127, 0.10); max-height: 9rem; overflow-y: auto;
+  font-size: 1.25rem; line-height: 1.5; overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--asga-fg) 78%, transparent);
+}
+.asga-modal-url b { font-weight: 600; color: var(--asga-fg); }
+.asga-modal-body .asga-settings-switchrow { margin-top: 12px; }
 .asga-modal-actions {
   display: flex; gap: 10px; justify-content: flex-end; padding: 20px;
 }
@@ -2835,13 +2985,11 @@ body.asga-active .dropdown-context-up:after { border-top-color: var(--background
 .asga-wn-body { padding: 18px 20px 20px; display: flex; flex-direction: column; align-items: center; gap: 14px; }
 .asga-wn-lead { margin: 0; font-size: 1.5rem; line-height: 1.5; text-align: center;
   color: color-mix(in srgb, var(--asga-fg) 80%, transparent); }
-.asga-wn-name { font-size: 1.3rem; font-weight: 700; letter-spacing: 0.4px; padding: 6px 16px; border-radius: 999px;
-  color: var(--asga-ui-t, #ff8c2f); background: color-mix(in srgb, var(--asga-ui, #ff8c2f) 14%, transparent); border: 1px solid color-mix(in srgb, var(--asga-ui, #ff8c2f) 40%, transparent); }
-.asga-wn-corner { display: flex; gap: 0; margin-top: -4px; }
-.asga-wn-corner.asga-wn-corner-off { visibility: hidden; }
+.asga-wn-corner { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; min-height: 32px; align-items: center; margin-bottom: 6px; }
+.asga-wn-one { font-size: 1.5rem; font-weight: 700; text-align: center; color: var(--asga-fg); }
 /* a two-way switch, Unraid's button rule forced off as on the arrows */
 .asga-wn-corner button {
-  box-sizing: border-box; height: 28px; min-width: 0 !important; margin: 0 !important; padding: 0 12px !important;
+  box-sizing: border-box; height: 32px; min-width: 0 !important; margin: 0 !important; padding: 0 16px !important; white-space: nowrap;
   border: 1px solid rgba(127,127,127,0.4) !important; border-image: none !important; background: rgba(127,127,127,0.08) !important;
   color: color-mix(in srgb, var(--asga-fg) 70%, transparent) !important; font-size: 1.2rem; font-weight: 600;
   text-transform: none !important; letter-spacing: normal !important; cursor: pointer; border-radius: 0 !important;
@@ -2881,9 +3029,9 @@ body.asga-active .asga-grid.asga-wn-card {
 .asga-wn-notes > .asga-wn-note { grid-area: 1 / 1; }
 .asga-wn-note.asga-wn-note-off { visibility: hidden; }
 .asga-wn-arrow.asga-wn-arrow-off { visibility: hidden; }
-@media (max-width: 760px) {
-  .asga-wn-page.asga-wn-multi { zoom: 0.5; }
-  .asga-wn-page { gap: 10px; }
+@media (max-width: 840px) {
+  .asga-wn-page.asga-wn-multi { zoom: 0.78; }
+  .asga-wn-row { gap: 14px; }
 }
 /* Unraid's global <button> rule is forced off here the way the modal
    buttons force it (see .asga-modal-btn) */
@@ -2910,8 +3058,18 @@ body.asga-active .asga-grid.asga-wn-card {
 .asga-wn-use { white-space: nowrap; }
 .asga-modal .asga-wn-use:disabled,
 .asga-modal .asga-wn-use:disabled:hover { opacity: 0.55; cursor: default; background: rgba(127,127,127,0.10); border-color: rgba(127, 127, 127, 0.3); color: var(--asga-fg); }
+/* A phone has no room beside the card, so the arrows sit at the two ends of
+   the dots' line, and the version text wraps to keep Close on the screen. */
 @media (max-width: 560px) {
-  .asga-wn-row { gap: 8px; }
+  .asga-wn .asga-drawer-title { flex: none; white-space: nowrap; }
+  .asga-wn-ver { white-space: normal; min-width: 0; line-height: 1.3; }
+  .asga-wn .asga-drawer-actions { flex: none; }
+  .asga-wn-body { position: relative; padding: 18px 12px 26px; }
+  .asga-wn-corner button { padding: 0 9px !important; }
+  .asga-wn-stage { min-width: 0; }
+  .asga-wn-dots { margin-top: 12px; }
+  .asga-wn .asga-wn-arrow { position: absolute; bottom: 8px; left: 16px; }
+  .asga-wn .asga-wn-stage + .asga-wn-arrow { left: auto; right: 16px; }
   .asga-wn-foot { flex-wrap: wrap; }
   .asga-wn-hint { flex-basis: 100%; }
 }
@@ -3459,21 +3617,45 @@ body.asga-active .asga-ct:is(.ct-G, .ct-S1) .ct-cn:is(.ct-tab, .ct-shade) :is(b,
 /* every card in a labelled grid clears the corner label, labelled or not,
    so the headers of a row stay level */
 body.asga-active .asga-ct.ct-G.ct-lbl .ct-h { padding-top: 30px; }
-.asga-flag-new { color: var(--asga-card-accent-t, var(--asga-card-accent, #ff8c2f)); background: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 14%, transparent); border-color: color-mix(in srgb, var(--asga-card-accent, #ff8c2f) 35%, transparent); }
-.asga-flag-upd { --st: var(--asga-st-upd, #1f6feb); }
-.asga-flag-hot { --st: var(--asga-st-hot, #b5e61d); }
-.asga-flag-rise { --st: var(--asga-st-rise, #7c4dff); }
-:is(.asga-flag-upd, .asga-flag-hot, .asga-flag-rise) { color: color-mix(in srgb, var(--st) 60%, #fff); background: color-mix(in srgb, var(--st) 16%, transparent); border-color: color-mix(in srgb, var(--st) 45%, transparent); }
-.asga-flag-new.asga-flag-fresh { color: var(--asga-card-accent-ink, #17140f); background: var(--asga-card-accent, #ff8c2f); border-color: var(--asga-card-accent, #ff8c2f); }
-.asga-flag-upd.asga-flag-fresh { color: var(--asga-st-upd-ink, #fff); background: var(--st); border-color: var(--st); }
+/* Every badge has the strength of Official: the same fill and border shares of
+   a color matched to its brightness (ctAtLum in inject.js) */
+.asga-flag-new { --bb: var(--asga-b-new, #ff9844); --bt: var(--asga-b-new-t, #ffba82); --bd: var(--asga-b-new-d, #754016); }
+.asga-flag-upd { --bb: var(--asga-b-upd, #74b5ff); --bt: var(--asga-b-upd-t, #a0ccff); --bd: var(--asga-b-upd-d, #1d4d97); }
+.asga-flag-hot { --bb: var(--asga-b-hot, #97bf18); --bt: var(--asga-b-hot-t, #aad81b); --bd: var(--asga-b-hot-d, #42540b); }
+.asga-flag-rise { --bb: var(--asga-b-rise, #bba3ff); --bt: var(--asga-b-rise-t, #d0bfff); --bd: var(--asga-b-rise-d, #5535ae); }
+.asga-flag-unraid { --bb: #ff9844; --bt: #ffba82; --bd: #754016; }
+:is(.asga-flag-beta, .asga-flag-priv) { --bb: #eda300; --bt: #f5c14f; --bd: #684700; }
+.asga-flag-xc { --bb: #ec9d92; --bt: #f2bbb4; --bd: #82352b; }
+.asga-flag:not(.asga-flag-official) { color: var(--bt); background: color-mix(in srgb, var(--bb) 14%, transparent); border-color: color-mix(in srgb, var(--bb) 35%, transparent); }
 :is(html.Theme--white, html.Theme--azure) .asga-flag-official { color: #17592b; }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-unraid { color: #963f00; }
-:is(html.Theme--white, html.Theme--azure) :is(.asga-flag-beta, .asga-flag-priv) { color: #6b4700; }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-xc { color: #9c2a1a; }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-new:not(.asga-flag-fresh) { color: var(--asga-card-accent-d, #8a4a12); }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-upd:not(.asga-flag-fresh) { color: var(--asga-st-upd-d, #1a5cc4); }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-hot:not(.asga-flag-fresh) { color: var(--asga-st-hot-d, #55700a); }
-:is(html.Theme--white, html.Theme--azure) .asga-flag-rise:not(.asga-flag-fresh) { color: var(--asga-st-rise-d, #5b2fd6); }
+:is(html.Theme--white, html.Theme--azure) .asga-flag:not(.asga-flag-official) { color: var(--bd); }
+/* Every badge is one size, whatever it says: the box the longest word,
+   Privileged, needs. */
+.asga-flag { justify-content: center; box-sizing: border-box; min-width: 6.3em; }
+
+/* Button Style, Tinted (Classic card only): every colored button is drawn like
+   the Official badge, its text and border brighter than a faint fill of one
+   color. The pointer darkens the fill: toward black on the dark pages, toward
+   the color itself on the light ones. The plain buttons take the same tint in
+   the accent under the pointer. */
+body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn {
+  --bt: var(--asga-b-new, #ff9844); --bt-ink: var(--asga-b-new-t, #ffba82);
+  --bt-hover: color-mix(in srgb, var(--bt) 16%, #000);
+}
+body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn.asga-appupd { --bt: var(--asga-b-upd, #74b5ff); --bt-ink: var(--asga-b-upd-t, #a0ccff); }
+body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn:is(.asga-edit, .asga-pinned, .asga-btn-installed) { --bt: #6ac47f; --bt-ink: #8ed9a0; }
+:is(html.Theme--white, html.Theme--azure) body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn { --bt-ink: var(--asga-b-new-d, #754016); --bt-hover: color-mix(in srgb, var(--bt) 30%, transparent); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn.asga-appupd { --bt-ink: var(--asga-b-upd-d, #1d4d97); }
+:is(html.Theme--white, html.Theme--azure) body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn:is(.asga-edit, .asga-pinned, .asga-btn-installed) { --bt-ink: #17592b; }
+body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn:is(.asga-install, .asga-appupd, .asga-edit, .asga-pinned, .asga-btn-installed),
+body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn:not(.asga-btn-off):hover {
+  color: var(--bt-ink); background: color-mix(in srgb, var(--bt) 14%, transparent);
+  border-color: color-mix(in srgb, var(--bt) 35%, transparent); box-shadow: none;
+}
+body.asga-active.asga-btns-tint .asga-tile:not(.asga-ct) .asga-btn:is(.asga-install, .asga-appupd, .asga-edit, .asga-pinned):not(.asga-btn-off):hover {
+  background: var(--bt-hover); border-color: color-mix(in srgb, var(--bt) 70%, transparent);
+}
+
 /* App name case set in Settings: names print as the setting cased them */
 body.asga-active.asga-names-set .asga-ct .ct-ttl { text-transform: none; }
 /* What's new: the cards show at full brightness, with nothing blurred or
@@ -3492,7 +3674,9 @@ body.asga-active .asga-cl-lbl .ct-cn { font-family: clear-sans, sans-serif; }
 /* the classic strip's facts end where the corner label starts */
 body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-shade) .asga-tile-strip { padding-right: 92px; }
 body.asga-active .asga-cl-lbl:has(> .ct-cn:is(.ct-shade, .ct-tab)) .asga-tile-marks { gap: 7px; zoom: .9; }
-body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-shade) .asga-tile-name { padding-right: 24px; }
+/* on the whole line, so the badges after the name clear the corner too;
+   fitTitles() takes it off the room the name gets */
+body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-shade) .asga-tile-title { padding-right: 24px; }
 body.asga-active .asga-cl-lbl:has(> .ct-cn.ct-tab) .asga-tile-strip { padding-right: 84px; }
 /* on the trading card the corner sits on the art panel, which is shorter */
 body.asga-active .asga-ct.ct-A1 .ct-pic > .ct-cn.ct-shade { width: 86px; height: 86px; }
@@ -3586,9 +3770,15 @@ body.asga-active .asga-ct.ct-S1 .ct-h { border-radius: 10px 10px 0 0; overflow: 
 body.asga-active .asga-ct.ct-S1 .ct-h > .ct-scn, body.asga-active .asga-ct.ct-S2 .ct-h > .ct-sky { flex: 1 1 auto; }
 body.asga-active .asga-ct.ct-S2 .ct-h { display: flex; flex-direction: column; }
 /* both SpaceinvaderOne designs are one size, so switching between them moves
-   nothing: the header band is 187px on each (V1: 50px title bar plus a 137px
-   scanline panel; V2: its sky) */
-body.asga-active .asga-ct.ct-S1 .ct-h { min-height: 187px; }
+   nothing: one header height, --si-h, for V1 (its 58.6px title bar plus the
+   scanline panel) and V2 (its sky). It is what V2 needs for a two-line name
+   (143px and 2.1 times the name's size, --si-t), never under V1's own 195.6px,
+   and 3px over, which takes up the rounding of small text on zoomed cards.
+   A corner label adds --si-c to both. */
+body.asga-active .asga-ct.ct-S1 { --si-t: calc(25px * var(--asga-tz, 1)); --si-h: max(199px, calc(146px + 2.1 * var(--si-t))); --si-c: 0px; }
+body.asga-active .asga-ct.ct-S1.ct-S2 { --si-t: calc(23px * var(--asga-tz, 1)); }
+body.asga-active .asga-ct.ct-S1.ct-lbl { --si-c: 14px; }
+body.asga-active .asga-ct.ct-S1 .ct-h { --si-s: calc(var(--si-h) - 62px); min-height: calc(var(--si-h) + var(--si-c)); }
 body.asga-active .asga-ct.ct-S1 .ct-shd { position: relative; padding: 12px 44px 10px; background: #030b12; border-bottom: 1px solid color-mix(in srgb, var(--ct-n) 45%, transparent); text-align: center; }
 body.asga-active .asga-ct.ct-S1 .ct-crab { position: absolute; top: 50%; width: 26px; height: 19px; transform: translateY(-50%); color: var(--ct-n); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--ct-n) 70%, transparent)); }
 body.asga-active .asga-ct.ct-S1 .ct-cl { left: 14px; }
@@ -3599,7 +3789,7 @@ body.asga-active .asga-ct.ct-S1 .ct-scn {
   /* the logo's lit edge lines up with the text under the header (12px in):
      the panel starts at 12px and each logo shifts left by its own margin
      (--ct-ix, measured off its traced shape) */
-  position: relative; min-height: 137px; display: grid; grid-template-columns: 84px minmax(0,1fr); gap: 14px; align-items: center; padding: 0 16px 0 12px;
+  position: relative; min-height: var(--si-s); display: grid; grid-template-columns: 84px minmax(0,1fr); gap: 14px; align-items: center; padding: 0 16px 0 12px;
   /* the scanlines are one 4px tile repeated, drawn once, not a repeating
      gradient redrawn for every card that scrolls in */
   background: radial-gradient(ellipse at 22% 50%, color-mix(in srgb, var(--ct-n) 22%, transparent), transparent 55%),
@@ -3617,8 +3807,8 @@ body.asga-active .asga-ct.ct-S1 .ct-neo.ct-neo-l { display: grid; place-items: c
    block starts where a one-line name with its version would be centered
    (a 2.75rem title line, zoomed by App Name Size, plus the 8px gap and the
    1.3rem version), and a second line grows down from there. */
-body.asga-active .asga-ct.ct-S1 .ct-stx { min-width: 0; align-self: start; margin: max(10px, calc((137px - 2.75rem * var(--asga-tz, 1) - 8px - 1.3rem) / 2)) 0 14px; }
-body.asga-active .asga-ct.ct-S1 .ct-stx:not(:has(.ct-st2)) { margin-top: max(10px, calc((137px - 2.75rem * var(--asga-tz, 1)) / 2)); }
+body.asga-active .asga-ct.ct-S1 .ct-stx { min-width: 0; align-self: start; margin: max(10px, calc((var(--si-s) - 2.75rem * var(--asga-tz, 1) - 8px - 1.3rem) / 2)) 0 8px; }
+body.asga-active .asga-ct.ct-S1 .ct-stx:not(:has(.ct-st2)) { margin-top: max(10px, calc((var(--si-s) - 2.75rem * var(--asga-tz, 1)) / 2)); }
 body.asga-active .asga-ct.ct-S1 .ct-st1 > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font: 700 2.5rem/1.1 "Oswald", "Arial Narrow", "Roboto Condensed", clear-sans, sans-serif; font-stretch: condensed; text-transform: uppercase; letter-spacing: .01em; color: var(--ct-n); text-wrap: balance; }
 body.asga-active.asga-names-set .asga-ct.ct-S1 .ct-st1 > span { text-transform: none; }
 body.asga-active .asga-ct.ct-S1 .ct-st2 { margin-top: 8px; font: 600 1.3rem/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ct-n2t); text-shadow: 0 0 6px color-mix(in srgb, var(--ct-n2) 50%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3657,9 +3847,8 @@ body.asga-active .asga-ct.ct-S1 .ct-cn.ct-shade::before {
    line spans the bar, so the bar's top padding is the tag's height plus
    4px. The invaders sit on the middle of the words again, (26 - 10) / 2 =
    8px below the bar's middle. Every card in the grid carries the label
-   class, so the header grows by the same 14px on all of them (201px). */
+   class, so the header grows by the same 14px (--si-c) on all of them. */
 body.asga-active .asga-ct.ct-S1.ct-lbl:not(.ct-S2) .ct-shd { padding-top: 26px; }
-body.asga-active .asga-ct.ct-S1.ct-lbl:not(.ct-S2) .ct-h { min-height: 201px; }
 body.asga-active .asga-ct.ct-S1.ct-lbl:not(.ct-S2) .ct-h .ct-crab { top: calc(50% + 8px); }
 body.asga-active .asga-ct.ct-S1 .ct-cn.ct-tab {
   background: color-mix(in srgb, var(--ct-bc) 12%, #05030c);
@@ -3693,12 +3882,14 @@ body.asga-active .asga-ct.ct-S2 {
   background: #061024; box-shadow: inset 0 0 0 1px #1d3358;
 }
 body.asga-active .asga-ct.ct-S2 .ct-sky {
-  position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; row-gap: 8px; padding: 34px 14px 12px;
+  position: relative; overflow: hidden; display: flex; flex-direction: column; align-items: center; row-gap: 5px; padding: 27px 14px 10px;
   background: radial-gradient(1px 1px at 10% 20%, #fff9, transparent), radial-gradient(1px 1px at 30% 62%, #fff7, transparent),
               radial-gradient(1.4px 1.4px at 70% 14%, #fffb, transparent), radial-gradient(1px 1px at 88% 45%, #fff8, transparent),
               radial-gradient(1px 1px at 52% 38%, #fff5, transparent), radial-gradient(1.2px 1.2px at 18% 78%, #fff6, transparent),
               radial-gradient(ellipse at 50% 0%, #0f2348, #061024 70%);
 }
+/* clear of the corner label */
+body.asga-active .asga-ct.ct-S2.ct-lbl .ct-sky { padding-top: 36px; }
 body.asga-active .asga-ct.ct-S2 .ct-sky > :not(.ct-moon, .ct-sk, .ct-sfl) { position: relative; }
 body.asga-active .asga-ct.ct-S2 .ct-moon {
   position: absolute; left: -20%; right: -20%; bottom: -130px; height: 190px; border-radius: 50%;
@@ -3770,7 +3961,7 @@ body.asga-active .asga-ct.ct-S1 .ct-crab .ct-f2 { opacity: 0; }
 body.asga-active.asga-tsize-px .asga-tile-name { font-size: var(--asga-tpx); }
 body.asga-active .asga-ct :is(.ct-nm2, .ct-ttl, .ct-gn, .ct-st1, .ct-mt) { zoom: var(--asga-tz, 1); }
 
-/* Theme logo V2 logos on the SpaceinvaderOne themes: the app's real logo, in its own
+/* Theme V2 logos on the SpaceinvaderOne themes: the app's real logo, in its own
    colors, on a night plate framed in his yellow (the neon color, so a picked
    accent recolors the frame). :root lifts these over the dark-theme plate. */
 :root body.asga-active .asga-ct.ct-S2 .ct-sky > .ct-ib { margin: auto 0; flex: none; }
@@ -3779,7 +3970,7 @@ body.asga-active .asga-ct :is(.ct-nm2, .ct-ttl, .ct-gn, .ct-st1, .ct-mt) { zoom:
 :root body.asga-active.asga-logos-framed .asga-ct.ct-S1 .ct-ib.ct-full > .ct-ic { width: 100%; height: 100%; object-fit: cover; }
 :root body.asga-active.asga-logos-framed .asga-ct.ct-S1 .ct-ib > :is(.ct-mono, .asga-icon-fa) { border-radius: 16px; }
 
-/* App Logos: Theme logo V2 on every other theme. The logo sits on a dark
+/* App Logos: Theme V2 on every other theme. The logo sits on a dark
    tile toned from the logo itself and ringed in the card accent, in place of
    the theme's light plate; medals keep the tile round inside the disc. */
 :root body.asga-active.asga-logos-framed .asga-ct:not(.ct-S1):not(.ct-S2) .ct-ib {
@@ -3792,25 +3983,33 @@ body.asga-active .asga-ct :is(.ct-nm2, .ct-ttl, .ct-gn, .ct-st1, .ct-mt) { zoom:
 :root body.asga-active.asga-logos-framed .asga-ct:not(.ct-S1):not(.ct-S2) .ct-ib.ct-full > .ct-ic { object-fit: cover; transform: none !important; }
 :root body.asga-active.asga-logos-framed .asga-ct:not(.ct-S1):not(.ct-S2) .ct-ib > :is(.ct-mono, .asga-icon-fa) { border-radius: inherit; transform: none; }
 
-/* App Logos: Default logo. Every theme shows the logo as its author made it:
+/* App Logos: Original. Every theme shows the logo as its author made it:
    no plate, no ring, no shadow, no neon, the image at its own shape. */
 :root body.asga-active.asga-logos-plain .asga-ct .ct-ib { background: transparent !important; box-shadow: none; border-radius: 0; }
 :root body.asga-active.asga-logos-plain .asga-ct .ct-ib > .ct-ic { width: 100%; height: 100%; object-fit: contain; transform: none !important; }
 /* the logo's own plate color and fit (set inline from icontone) belong to
-   Theme logo only; V2 and Default use their own plate, so a white tile with
+   Theme only; V2 and Default use their own plate, so a white tile with
    cut-out art (PWM Fan) keeps its cut-outs. Dark line art gets a light plate. */
 :root body.asga-active:is(.asga-logos-framed, .asga-logos-plain) .asga-ct.ct-inkdk .ct-ib { background: #e9eef5 !important; border-radius: 22%; }
 :root body.asga-active.asga-logos-plain .asga-ct.ct-inkdk .ct-ib > .ct-ic { transform: scale(.8) !important; }
 :root body.asga-active.asga-logos-plain .asga-ct .ct-ib > :is(.ct-mono, .asga-icon-fa) { border-radius: 22%; }
 
 /* What's New: three cards on one slide (the SpaceinvaderOne themes) at a
-   smaller scale so the modal holds them; on a phone only the picked one shows */
+   smaller scale so the modal holds them. On a phone, a slide of two or three
+   shows only the picked card, full size; the switch above it changes the pick */
 .asga-modal.asga-wn { max-width: 960px; }
 .asga-wn-page.asga-wn-multi.asga-wn-n3 { zoom: 0.78; }
 .asga-wn-corner button + button { border-left: 0 !important; }
 @media (max-width: 760px) {
-  .asga-wn-page.asga-wn-multi.asga-wn-n3 { zoom: 0.7; }
-  .asga-wn-n3 .asga-grid.asga-wn-card:not(.asga-wn-pick) { display: none; }
+  .asga-wn-page.asga-wn-multi, .asga-wn-page.asga-wn-multi.asga-wn-n3 { zoom: 0.8706; }
+  .asga-wn-multi .asga-grid.asga-wn-card:not(.asga-wn-pick) { display: none; }
+  .asga-wn-multi .asga-grid.asga-wn-card.asga-wn-pick { outline-color: transparent; }
+}
+@media (max-width: 374px) {
+  .asga-wn-page.asga-wn-multi, .asga-wn-page.asga-wn-multi.asga-wn-n3 { zoom: 0.72; }
+  .asga-wn-corner { grid-auto-columns: auto; }
+  .asga-wn-corner button { padding: 0 6px !important; font-size: 1.1rem; }
+  body.asga-active .asga-wn-page:not(.asga-wn-multi) > .asga-grid.asga-wn-card { zoom: 0.72; }
 }
 /* the invader's glow filter is painted once into its own layer and then
    only moved while scrolling, so scrolling never re-blurs it */
@@ -3844,10 +4043,10 @@ body.asga-active .asga-ct.ct-S1 .ct-h { contain: paint; }
    attribute) keeps the plain orange marks above. The panel's top padding is
    taken back with translate so Home stays on the search box's line. */
 body.asga-active[data-asga-menu] .menuItems {
-  align-self: flex-start; box-sizing: border-box; padding: 12px 14px 16px 18px;
+  align-self: flex-start; box-sizing: border-box; padding: 12px 14px calc(var(--asga-row-over) + var(--asga-row-under) - var(--asga-ink-vb, 4px)) 18px;
   border-radius: 12px; translate: 0 -12px;
 }
-body.asga-active[data-asga-menu] .caMenu hr { border: 0; border-top: 1px solid var(--asga-menu-line); margin: 8px 0; }
+body.asga-active[data-asga-menu] .caMenu hr { border: 0; border-top: 1px solid var(--asga-menu-line); }
 body.asga-active[data-asga-menu] .caMenu .caMenuItem,
 body.asga-active[data-asga-menu] .caMenu .startupButton { color: var(--asga-menu-fg); }
 body.asga-active[data-asga-menu] .caMenu li:has(> #caInstalledVersion),
@@ -3982,6 +4181,7 @@ body[data-asga-chrome] :is(.asga-bar-label, .asga-toggle-lbl, #asga-updated) { c
    condensed caps, and the switch glows when on. */
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome="neon"] #searchBox:focus,
 html:not(.Theme--legacyOS) body.asga-active[data-asga-chrome="neon"] :is(.searchSubmit, .asga-sortbtn, .asga-refreshlink):hover,
+html:not(.Theme--legacyOS) body.asga-caview[data-asga-chrome="neon"] #maxPerPage:hover,
 html:not(.Theme--legacyOS) body[data-asga-chrome="neon"] .asga-settings:hover {
   box-shadow: 0 0 10px color-mix(in srgb, var(--asga-menu-acc) 45%, transparent), inset 0 0 6px color-mix(in srgb, var(--asga-menu-acc) 25%, transparent);
 }
@@ -4016,8 +4216,8 @@ body.asga-active[data-asga-menu] .caMenu .startupButton:hover { background: none
 body.asga-active[data-asga-menu] .menuItems { translate: none; }
 
 /* Short windows: tighter rhythm so the settings and About views both fit
-   without a scroll bar down to a 760px tall window */
-@media (max-height: 960px) {
+   without a scroll bar down to a 900px tall window */
+@media (max-height: 980px) {
   .asga-drawer-header { padding-top: 12px; padding-bottom: 12px; }
   .asga-settings-section { margin-top: 12px; }
   .asga-settings-field, .asga-settings-row > .asga-settings-field, .asga-settings-row > .asga-settings-field:first-child { margin-top: 8px; }

@@ -54,6 +54,7 @@ function gas_settings_response($cfg, $extra = []) {
         'hideLanguages' => ($cfg['hidelanguages'] === '') ? [] : explode(',', $cfg['hidelanguages']),
         'langMode'      => $cfg['langmode'],
         'menuStyle'     => $cfg['menustyle'],
+        'cardButtons'   => $cfg['cardbuttons'],
         'languages'     => gas_languages(),
     ], $extra);
 }
@@ -95,6 +96,7 @@ if ($method === 'POST') {
     $cardlogos     = $_POST['CARD_LOGOS'] ?? $current['cardlogos'];
     $langmode      = $_POST['LANG_MODE'] ?? $current['langmode'];
     $menustyle     = $_POST['MENU_STYLE'] ?? $current['menustyle'];
+    $cardbuttons   = $_POST['CARD_BUTTONS'] ?? $current['cardbuttons'];
 
     // TOKEN is the subtle one. The panel's password field always renders
     // blank, since a browser should never echo a saved secret back into a
@@ -110,7 +112,7 @@ if ($method === 'POST') {
         $token = $current['token'];
     }
 
-    gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defaultsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames, $hidelanguages, $titlesize, $cardlogos, $langmode, $menustyle);
+    gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defaultsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames, $hidelanguages, $titlesize, $cardlogos, $langmode, $menustyle, $cardbuttons);
     gas_write_cron($gas_cron, $scandays);
 
     echo json_encode(gas_settings_response(gas_read_cfg($gas_cfg), ['saved' => true]));

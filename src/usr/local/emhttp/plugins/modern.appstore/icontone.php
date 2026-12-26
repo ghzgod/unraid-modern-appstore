@@ -18,6 +18,7 @@
  * grid scales each icon by this box so the gap between the artwork and the
  * plate's edge is the same on every card, whatever the file was drawn with.
  *
+ * POST c=1 as well to be answered only for icons already measured, at once.
  * POST u=<JSON array of icon urls> (form-encoded, with the webGui's csrf_token) -> {"<icon url>": [<0-255 mean luminance>, <6-hex colour, or empty string>, <[x0,y0,x1,y1] in thousandths of the image, or null>, <fit, see below>]}
  *
  * fit is how to sit the logo in a circle: null (could not be measured, e.g. an
@@ -74,6 +75,11 @@ function iconKnown(string $u, string $appsFile): bool {
         }
     }
     if (isset($known[$u])) return true;
+    // apps.json is rebuilt with the star scan, so an icon that changed in CA's
+    // feed since then is only in CA's own list, which is a serialized array
+    static $feed = null;
+    if ($feed === null) $feed = (string)@file_get_contents('/tmp/community.applications/tempFiles/templates_new.json');
+    if (strpos($feed, 's:4:"Icon";s:' . strlen($u) . ':"' . $u . '";') !== false) return true;
     // the grid falls back to a maintainer's GitHub avatar when a template
     // names no icon of its own, and those are built rather than listed
     return (bool)preg_match('#^https://github\.com/[A-Za-z0-9._-]+\.png(\?size=\d+(&retry=1)?)?$#', $u);
@@ -192,6 +198,9 @@ foreach ($want as $u) {
     else $todo[] = $u;
 }
 
+// c=1: only what is stored already. The grid asks again for the rest.
+if (!empty($_POST['c'])) $todo = [];
+
 if ($todo) {
     $todo = array_values(array_filter($todo, function ($u) use ($appsFile) {
         return iconKnown($u, $appsFile);
@@ -199,15 +208,21 @@ if ($todo) {
 }
 
 if ($todo) {
+    $new = [];
     foreach (fetchTone($todo) as $u => $l) {
         $out[$u] = $l;
         // [-1, ''] is a fetch or decode failure, usually a CDN timeout, and
         // is answered but not remembered, so the next request tries again
-        if ($l[0] !== -1) $cache[$u] = $l;
+        if ($l[0] !== -1) $new[$u] = $l;
     }
-    if (is_dir($dataDir)) {
+    // Several of these run at once, so each adds its own answers to what is
+    // stored now rather than to the copy it read before downloading.
+    if ($new && is_dir($dataDir) && ($lock = @fopen($cacheFile . '.lock', 'c'))) {
+        flock($lock, LOCK_EX);
+        $d = json_decode((string)@file_get_contents($cacheFile), true);
         $tmp = $cacheFile . '.tmp';
-        if (@file_put_contents($tmp, json_encode($cache)) !== false) @rename($tmp, $cacheFile);
+        if (@file_put_contents($tmp, json_encode($new + (is_array($d) ? $d : []))) !== false) @rename($tmp, $cacheFile);
+        fclose($lock);
     }
 }
 

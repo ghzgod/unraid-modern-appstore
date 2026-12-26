@@ -35,8 +35,9 @@ if ($_POST) {
         $cardlogos     = $_POST['CARD_LOGOS'] ?? 'theme';
         $langmode      = $_POST['LANG_MODE'] ?? 'no';
         $menustyle     = $_POST['MENU_STYLE'] ?? 'theme';
+        $cardbuttons   = $_POST['CARD_BUTTONS'] ?? 'tint';
         $hidelanguages = ($langmode === 'no') ? [] : ($_POST['HIDE_LANGUAGES'] ?? []);
-        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames, $hidelanguages, $titlesize, $cardlogos, $langmode, $menustyle);
+        gas_write_cfg($gas_cfg, $token, $service, $notifications, $datadir, $scandays, $defsort, $cardsperrow, $hideincompatible, $cardtheme, $cardaccent, $cardmotion, $cardnames, $hidelanguages, $titlesize, $cardlogos, $langmode, $menustyle, $cardbuttons);
         gas_write_cron($gas_cron, $scandays);
         $gas_msg = "Settings saved.";
         if (trim($token) === '') {
@@ -71,6 +72,7 @@ $cardmotion    = $cfg['cardmotion'];
 $cardnames     = $cfg['cardnames'];
 $cardlogos     = $cfg['cardlogos'];
 $menustyle     = $cfg['menustyle'];
+$cardbuttons   = $cfg['cardbuttons'];
 $titlesize     = $cfg['titlesize'];
 
 $status = @json_decode(@file_get_contents($cfg['datadir'] . '/status.json'), true) ?: [];
@@ -101,7 +103,7 @@ _(Enable Notifications)_:
 > When this is on, the plugin posts a notification to Unraid's own notification area if no GitHub token is configured. This is raised once when it starts, not on every scan.
 
 _(GitHub Personal Access Token)_:
-: <input type="password" name="TOKEN" value="<?= htmlspecialchars($token) ?>" style="width:520px;max-width:90%;" autocomplete="off" spellcheck="false">
+: <input type="password" name="TOKEN" value="<?= htmlspecialchars($token) ?>" style="width:min(520px, calc(100vw - 24px));max-width:none;box-sizing:border-box;" autocomplete="off" spellcheck="false">
 
 > A GitHub personal access token is required. Without one the GitHub API allows only 60 requests per hour, which is far too few for the catalog; a token raises the limit to 5,000 per hour.
 >
@@ -113,12 +115,12 @@ _(GitHub Personal Access Token)_:
 
 _(Refresh GitHub Trending Data)_:
 : <select name="SCAN_DAYS" size="1">
-    <?= mk_option($scandays, "6h", "Every 6 hours") ?>
-    <?= mk_option($scandays, "12h", "Every 12 hours") ?>
-    <?= mk_option($scandays, "1", "Every day") ?>
-    <?= mk_option($scandays, "2", "Every 2 days") ?>
-    <?= mk_option($scandays, "3", "Every 3 days") ?>
-    <?= mk_option($scandays, "7", "Every week") ?>
+    <?= mk_option($scandays, "6h", "6 Hours") ?>
+    <?= mk_option($scandays, "12h", "12 Hours") ?>
+    <?= mk_option($scandays, "1", "1 Day") ?>
+    <?= mk_option($scandays, "2", "2 Days") ?>
+    <?= mk_option($scandays, "3", "3 Days") ?>
+    <?= mk_option($scandays, "7", "1 Week") ?>
     <?= mk_option($scandays, "off", "Off") ?>
   </select>
 
@@ -126,35 +128,35 @@ _(Refresh GitHub Trending Data)_:
 >
 > Each run rewrites the star database in the data folder, which is on the array and never on the USB flash, so any schedule is safe for the flash.
 >
-> This also sets the finest trending window that can hold data, because every trending order is the difference between two scans. On a three-day schedule **Most Stars Gained (past 24 hours)** compares a star count against itself and shows nothing at all; on a weekly one the daily and monthly windows both go flat. Leave this at **Every day** unless you have a reason not to.
+> This also sets the finest trending window that can hold data, because every trending order is the difference between two scans. On a three-day schedule **Daily Stars** compares a star count against itself and shows nothing at all; on a weekly one the daily and monthly windows both go flat. Leave this at **1 day** unless you have a reason not to.
 >
 > **Off** keeps the hourly check for newly published apps and the top-up of the apps on screen, and skips the full scan. Newly published apps are picked up every hour on every setting.
 
 _(Default Sort Order)_:
 : <select name="DEFAULT_SORT" size="1">
-    <?= mk_option($defsort, "name_asc", "Name (A to Z)") ?>
-    <?= mk_option($defsort, "name_desc", "Name (Z to A)") ?>
+    <?= mk_option($defsort, "name_asc", "Name (A-Z)") ?>
+    <?= mk_option($defsort, "name_desc", "Name (Z-A)") ?>
     <optgroup label="Unraid">
     <?= mk_option($defsort, "downloads", "Most Downloaded") ?>
     <?= mk_option($defsort, "new", "Recently Added") ?>
     <?= mk_option($defsort, "updated", "Recently Updated") ?>
     <?= mk_option($defsort, "spotlight", "Spotlight") ?>
-    <?= mk_option($defsort, "trending", "Top Trending") ?>
-    <?= mk_option($defsort, "newinstalls", "Top New Installs") ?>
-    <?= mk_option($defsort, "popplugins", "Most Popular Plugins") ?>
+    <?= mk_option($defsort, "trending", "Trending") ?>
+    <?= mk_option($defsort, "newinstalls", "New Installs") ?>
+    <?= mk_option($defsort, "popplugins", "Popular Plugins") ?>
     </optgroup>
     <optgroup label="GitHub">
     <?= mk_option($defsort, "ghstars", "Most Stars") ?>
-    <?= mk_option($defsort, "ght1", "Most Stars Gained (past 24 hours)") ?>
-    <?= mk_option($defsort, "ght7", "Most Stars Gained (past 7 days)") ?>
-    <?= mk_option($defsort, "ght30", "Most Stars Gained (past 30 days)") ?>
-    <?= mk_option($defsort, "ght365", "Most Stars Gained (past year)") ?>
-    <?= mk_option($defsort, "ghp1", "Fastest Growing (past 24 hours)") ?>
-    <?= mk_option($defsort, "ghp7", "Fastest Growing (past 7 days)") ?>
-    <?= mk_option($defsort, "ghp30", "Fastest Growing (past 30 days)") ?>
-    <?= mk_option($defsort, "ghp365", "Fastest Growing (past year)") ?>
-    <?= mk_option($defsort, "ghpall", "Fastest Growing (all time)") ?>
-    <?= mk_option($defsort, "ghrise", "Rising (past 7 days)") ?>
+    <?= mk_option($defsort, "ght1", "Daily Stars") ?>
+    <?= mk_option($defsort, "ght7", "Weekly Stars") ?>
+    <?= mk_option($defsort, "ght30", "Monthly Stars") ?>
+    <?= mk_option($defsort, "ght365", "Yearly Stars") ?>
+    <?= mk_option($defsort, "ghp1", "Daily Growth") ?>
+    <?= mk_option($defsort, "ghp7", "Weekly Growth") ?>
+    <?= mk_option($defsort, "ghp30", "Monthly Growth") ?>
+    <?= mk_option($defsort, "ghp365", "Yearly Growth") ?>
+    <?= mk_option($defsort, "ghpall", "Total Growth") ?>
+    <?= mk_option($defsort, "ghrise", "Rising") ?>
     </optgroup>
   </select>
 
@@ -170,17 +172,18 @@ _(Cards per Row)_:
 _(Card Theme)_:
 : <select id="gas-theme-style" size="1" onchange="gasThemeSync()">
     <?= mk_option($themestyle, "classic", "Classic") ?>
-    <?= mk_option($themestyle, "A1", "Trading card") ?>
-    <?= mk_option($themestyle, "B1", "Medal ribbon") ?>
-    <?= mk_option($themestyle, "B2", "Medal citation") ?>
-    <?= mk_option($themestyle, "C1", "Movie poster") ?>
-    <?= mk_option($themestyle, "D1", "Game cartridge") ?>
+    <?= mk_option($themestyle, "A1", "Trading Card") ?>
+    <?= mk_option($themestyle, "B1", "Medal Ribbon") ?>
+    <?= mk_option($themestyle, "B2", "Medal Citation") ?>
+    <?= mk_option($themestyle, "C1", "Movie Poster") ?>
+    <?= mk_option($themestyle, "D1", "Game Cartridge") ?>
     <?= mk_option($themestyle, "E", "App Facts") ?>
     <?= mk_option($themestyle, "G", "GitHub") ?>
     <?= mk_option($themestyle, "S1", "SpaceinvaderOne") ?>
     <?= mk_option($themestyle, "S2", "SpaceinvaderOne V2") ?>
   </select>
   <input type="hidden" name="CARD_THEME" id="gas-theme-val" value="<?= htmlspecialchars($cardtheme) ?>">
+<style>.gas-off { display: none !important; }</style>
 <script>
 // The status label picker adds a last letter to the saved key: a for a
 // shaded corner, b for a corner tab (Ea, C1b). A medal's own place is its
@@ -191,6 +194,39 @@ function gasThemeSync() {
   var medal = style === 'B1' || style === 'B2';
   document.getElementById('gas-theme-val').value = style + (medal ? (corner || 'a') : corner);
   gasSiAccent();
+  gasForDesign();
+}
+// Of two choices that draw the same thing, list one: the picked one, or the
+// first when neither is picked. Disabled too, since Safari lists hidden ones.
+function gasOneOf(sel, first, second, same) {
+  var set = function (v, off) { var o = sel.querySelector('option[value="' + v + '"]'); o.hidden = off; o.disabled = off; };
+  set(first, same && sel.value === second);
+  set(second, same && sel.value !== second);
+}
+// Only the settings and choices that change something on this design, the
+// same rules as the Apps page's own drawer (inject.js els.forDesign).
+function gasForDesign() {
+  var get = function (n) { return document.querySelector('select[name="' + n + '"]'); };
+  var names = get('CARD_NAMES'), corner = document.getElementById('gas-theme-corner');
+  if (!names || !get('CARD_BUTTONS')) return;
+  var style = document.getElementById('gas-theme-style').value;
+  var cl = style === 'classic', medal = style === 'B1' || style === 'B2', caps = /^(C1|S1|S2)$/.test(style);
+  // Classic's own place for the label is beside the app name, a medal's is
+  // its shaded corner
+  corner.options[0].text = cl ? 'Inline Badge' : medal ? 'Shaded Corner' : 'Default';
+  gasOneOf(corner, '', 'a', medal);
+  gasOneOf(names, 'theme', caps ? 'author' : 'upper', false);
+  gasOneOf(names, 'theme', caps ? 'upper' : 'author', true);
+  // Hidden, not disabled: a setting out of sight still saves as it was. Its
+  // help goes with it, by class, since Unraid's Help button sets the display.
+  var show = function (sel, on) {
+    var dd = sel.closest('dd'), dt = dd && dd.previousElementSibling, dl = sel.closest('dl');
+    var help = dl && dl.querySelectorAll('dd').length === 1 && dl.nextElementSibling;
+    [dd, dt, help && help.matches('blockquote, .inline_help') ? help : null].forEach(function (el) { if (el) el.classList.toggle('gas-off', !on); });
+  };
+  show(get('CARD_LOGOS'), !cl);
+  show(get('CARD_BUTTONS'), cl);
+  show(get('CARD_MOTION'), !/^(classic|D1|E|G)$/.test(style));
 }
 // SpaceinvaderOne green is that theme's color, so only its two themes offer it
 function gasSiAccent() {
@@ -208,11 +244,11 @@ function gasSiAccent() {
 _(Status Label)_:
 : <select id="gas-theme-corner" size="1" onchange="gasThemeSync()">
     <?= mk_option($themecorner, "", "Default") ?>
-    <?= mk_option($themecorner, "a", "Shaded corner") ?>
-    <?= mk_option($themecorner, "b", "Corner tab") ?>
+    <?= mk_option($themecorner, "a", "Shaded Corner") ?>
+    <?= mk_option($themecorner, "b", "Corner Tab") ?>
   </select>
 
-> Where the New, Updated, Trending and Rising label sits on a card: Default puts it in the theme's own place, or pick a shaded corner or a corner tab.
+> Where the New, Updated, Trending and Rising label sits on a card: a shaded corner, a corner tab, or the theme's own place. On Classic that is beside the app name, next to the Official badge.
 
 _(Theme Accent)_:
 : <select id="gas-accent-mode" size="1" onchange="gasAccentSync()">
@@ -233,7 +269,7 @@ function gasAccentSync() {
 gasSiAccent();
 </script>
 
-> The highlight color the card themes use. Theme default is each theme's own: your Unraid accent on most, cyan neon on SpaceinvaderOne, his yellow on SpaceinvaderOne V2. On the SpaceinvaderOne themes this color is the neon itself.
+> The highlight color the card themes use. Default is each theme's own: your Unraid accent on most, cyan neon on SpaceinvaderOne, his yellow on SpaceinvaderOne V2. On the SpaceinvaderOne themes this color is the neon itself.
 
 _(Card Animations)_:
 : <select name="CARD_MOTION" size="1">
@@ -241,27 +277,35 @@ _(Card Animations)_:
     <?= mk_option($cardmotion, "off", "Off") ?>
   </select>
 
-> The card themes' hover effects: the lift, the medal spin, the shine and the scrolling title. Off keeps every card still.
+> The hover effects on the themes that have them: the lift and shine, the medal spin, the poster's scrolling title and the moving invaders. Off keeps every card still. The other themes have none, so this only shows for those that do.
 
 _(App Name Case)_:
-: <select name="CARD_NAMES" size="1">
-    <?= mk_option($cardnames, "theme", "Theme default") ?>
-    <?= mk_option($cardnames, "author", "Author default") ?>
+: <select name="CARD_NAMES" size="1" onchange="gasForDesign()">
+    <?= mk_option($cardnames, "theme", "Default") ?>
+    <?= mk_option($cardnames, "author", "Original") ?>
     <?= mk_option($cardnames, "upper", "ALL CAPS") ?>
     <?= mk_option($cardnames, "title", "Title Case") ?>
     <?= mk_option($cardnames, "lower", "lowercase") ?>
   </select>
 
-> How app names show on the cards. Theme default keeps each theme's own style (the movie poster is all caps).
+> How app names show on the cards. Default keeps each theme's own style (the movie poster is all caps).
 
 _(App Logos)_:
 : <select name="CARD_LOGOS" size="1">
-    <?= mk_option($cardlogos, "theme", "Theme logo") ?>
-    <?= mk_option($cardlogos, "framed", "Theme logo V2") ?>
-    <?= mk_option($cardlogos, "plain", "Default logo") ?>
+    <?= mk_option($cardlogos, "theme", "Theme") ?>
+    <?= mk_option($cardlogos, "framed", "Theme V2") ?>
+    <?= mk_option($cardlogos, "plain", "Original") ?>
   </select>
 
-> How app logos show on the card themes. Theme logo uses each theme's own treatment, like the neon tubes on SpaceinvaderOne. Theme logo V2 shows the real logo on a dark tile framed in the theme accent. Default logo shows every logo as its author made it.
+> How app logos show on every card theme but Classic, which always shows the app's own logo. Theme uses each theme's own treatment, like the neon tubes on SpaceinvaderOne. Theme V2 shows the real logo on a dark tile framed in the theme accent. Original shows every logo as its author made it.
+
+_(Button Style)_:
+: <select name="CARD_BUTTONS" size="1">
+    <?= mk_option($cardbuttons, "tint", "Tinted") ?>
+    <?= mk_option($cardbuttons, "solid", "Solid") ?>
+  </select>
+
+> The buttons on the Classic card. Tinted, the default, gives them the look of the Official badge: bright text on a faint fill that darkens under the pointer. Solid fills Install and Update with color. The other card themes draw their own buttons.
 
 _(Side Menu Styling)_:
 : <select name="MENU_STYLE" size="1">
@@ -273,13 +317,13 @@ _(Side Menu Styling)_:
 
 _(App Name Size)_:
 : <select name="TITLE_SIZE" size="1">
-    <?= mk_option($titlesize, "md", "Theme default") ?>
+    <?= mk_option($titlesize, "md", "Default") ?>
 <?php foreach (gas_title_sizes() as $px): ?>
     <?= mk_option($titlesize, $px, "$px px") ?>
 <?php endforeach; ?>
   </select>
 
-> How large app names are drawn, on every card theme including Classic. Theme default is each theme's own size; a name too long for its card still shrinks to fit.
+> How large app names are drawn, on every card theme including Classic. Default is each theme's own size; a name too long for its card still shrinks to fit.
 
 _(Incompatible Apps Filter)_:
 : <select name="HIDE_INCOMPATIBLE" size="1">
@@ -287,7 +331,7 @@ _(Incompatible Apps Filter)_:
     <?= mk_option($hideincompatible, "yes", "Yes") ?>
   </select>
 
-> Community Applications marks a few dozen templates as not compatible with this Unraid version, and the grid shows them with a red Not compatible badge and no working Install. Yes drops them from every list except Installed Apps, the same as CA's own setting.
+> Community Applications marks a few dozen templates as not compatible with this Unraid version, and the grid shows them with a red Blocked badge and no working Install. Yes drops them from every list except Installed Apps, the same as CA's own setting.
 
 _(Language Filter)_:
 : <select id="gas-hidelang" name="LANG_MODE" size="1" onchange="gasLangRow()">
@@ -333,30 +377,31 @@ function gasLangRow() {
   grid.querySelectorAll('input').forEach(function (i) { i.disabled = !on; });
 }
 gasLangRow();
+gasForDesign();
 </script>
 
 _(Database Directory)_:
-: <input type="text" name="DATA_DIR" value="<?= htmlspecialchars($datadir) ?>" style="width:520px;max-width:90%;" spellcheck="false">
+: <input type="text" name="DATA_DIR" value="<?= htmlspecialchars($datadir) ?>" style="width:min(520px, calc(100vw - 24px));max-width:none;box-sizing:border-box;" spellcheck="false">
 
 > Where the star database (stars.db) and the generated JSON files live. The default is /mnt/user/appdata/modern.appstore, so the data survives reboots. A path on the flash drive is not used; it is replaced by the default. Change it only if you want the data stored elsewhere; the folder is created automatically once the array is started.
 
 &nbsp;
 : <span class="buttons-spaced">
     <input type="submit" name="SAVE" value="_(Apply)_">
-    <input type="submit" name="REFRESH" value="_(Refresh now)_">
+    <input type="submit" name="REFRESH" value="_(Refresh Now)_">
     <input type="button" value="_(Done)_" onclick="done()">
   </span>
 
 </form>
 
-<div class="title"><span class="left">Last scan</span></div>
+<div class="title"><span class="left">Last Scan</span></div>
 <?php if ($status): ?>
 <div markdown="1">
 
-Ran at:
+Ran At:
 : <?= $status['ran_at'] ? date('Y-m-d H:i:s', $status['ran_at']) : '-' ?>
 
-Repos with a GitHub link:
+Repos with a GitHub Link:
 : <?= (int)($status['repos_total'] ?? 0) ?>
 
 Updated:
@@ -365,10 +410,10 @@ Updated:
 Unchanged:
 : <?= (int)($status['not_modified'] ?? 0) ?>
 
-Missing repos:
+Missing Repos:
 : <?= (int)($status['missing'] ?? 0) ?>
 
-Rate limit remaining:
+Rate Limit Remaining:
 : <?= isset($status['rate_remaining']) ? (int)$status['rate_remaining'] : '-' ?>
 
 Errors:
@@ -376,5 +421,5 @@ Errors:
 
 </div>
 <?php else: ?>
-<div>No scan has run yet. Click <b>Refresh now</b> to populate star counts.</div>
+<div>No scan has run yet. Click <b>Refresh Now</b> to populate star counts.</div>
 <?php endif; ?>

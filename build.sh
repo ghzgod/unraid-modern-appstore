@@ -110,6 +110,32 @@ cat <<XMLHEAD
 
 <CHANGES>
 ##$VERSION
+- Fixed the Apps page not scrolling with newer versions of Community
+  Applications. Search works there too.
+- The side menu is one tidy, evenly spaced list that uses the full height of the
+  window and stays in view while you scroll, on every page.
+- The page keeps your place when the app list refreshes in the background.
+- Links in an app's sidebar are clickable, and ask before opening another site.
+- New Button Style setting for Classic cards: Tinted (the default) or Solid.
+- Fixed Settings sometimes opening with default values instead of your saved ones.
+- Settings shows only the options that do something on the chosen card theme.
+- Shorter, simpler names for the choices in Settings and the sort menu.
+- All badges on Classic cards are the same size.
+- SpaceinvaderOne and SpaceinvaderOne V2 cards are the same size again.
+- Long choices in Settings are no longer cut off.
+- The What's New window fits on phones.
+- The Maintainer section and the plugin's settings page fit on phones.
+- Escape closes a window without closing the sidebar behind it.
+- The side menu and toolbar dim with the page while an app's details are open.
+- On Classic, the status label can sit beside the app name, matching the
+  Official badge.
+- Fixed update dates and Updated labels missing from some cards.
+- Card colors appear sooner and no longer wait for one slow logo.
+- Fixed apps shown as not compatible right after the app list refreshes.
+- Fixed wide screens showing fewer cards per row.
+- GitHub cards no longer cut off very long app names.
+
+##2026.12.24
 - GitHub cards show the repo owner on top, the repo name beside its
   facts and the status label beside the app name.
 - Install, Installed and Update each have their own color, matched by the

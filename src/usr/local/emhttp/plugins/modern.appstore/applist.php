@@ -73,9 +73,22 @@ $repoList = "$caTmp/repositoryList.json";
 // moved, seconds after the grid has painted from the old copy; the grid polls
 // this (a few bytes) to notice that and reload once, instead of pulling the
 // whole 10 MB list again to find out.
+//
+// CA writes a new list twice: as downloaded, then again with each app marked
+// as fitting this Unraid version or not. Between the two the list is there but
+// unmarked, so it answers 0, the same as while CA is still downloading. "age"
+// is how many seconds ago the file was written.
+const FEED_SETTLE_S = 30;
 if (isset($_GET['stamp'])) {
     clearstatcache();
-    echo json_encode(['feedAt' => (int)@filemtime("$caTmp/templates_new.json")]);
+    $at  = (int)@filemtime("$caTmp/templates_new.json");
+    $age = $at ? max(0, time() - $at) : 0;
+    if ($at && $age < FEED_SETTLE_S) {
+        $head = (string)@file_get_contents("$caTmp/templates_new.json", false, null, 0, 131072);
+        // the last app in the piece read may be cut off before its mark
+        if (substr_count($head, '"Compatible"') < substr_count($head, '"Displayable"') - 1) $at = 0;
+    }
+    echo json_encode(['feedAt' => $at, 'age' => $age]);
     exit;
 }
 
@@ -495,6 +508,13 @@ foreach (($ours['apps'] ?? []) as $a) {
 // printing "No apps to show" and sitting there until a manual reload.
 $tmpl = read_json_ro("$caTmp/templates_new.json") ?: [];
 $feedReady = !empty($tmpl);
+// Caught between CA's two writes (see ?stamp above): the apps are sent, but as
+// not ready, so the grid asks again and picks up the marks.
+if ($feedReady && time() - (int)@filemtime("$caTmp/templates_new.json") < FEED_SETTLE_S) {
+    foreach ($tmpl as $t) {
+        if (is_array($t) && !array_key_exists('Compatible', $t)) { $feedReady = false; break; }
+    }
+}
 
 // When each repo was last tried for stars, so the grid can ask for a scan of
 // only the apps on screen that are missing or stale. Read-only; no DB is fine.
@@ -758,7 +778,7 @@ $body = json_encode(
      'feedReady' => $feedReady, 'docker' => docker_state(), 'defaultSort' => $defaultSort,
      'cardsPerRow' => $cardsPerRow,
      'cardTheme' => $cardTheme, 'cardAccent' => $cardAccent, 'cardMotion' => $cardMotion, 'cardNames' => $cardNames, 'cardLogos' => gas_card_logos($cfg['CARD_LOGOS'] ?? (preg_match('/^S3/', $cfg['CARD_THEME'] ?? '') ? 'framed' : 'theme')), 'titleSize' => gas_title_size($cfg['TITLE_SIZE'] ?? 'md'),
-     'hideIncompatible' => $hideIncompatible, 'hideLanguages' => $hideLanguages, 'langMode' => gas_lang_mode($cfg['LANG_MODE'] ?? 'hide'), 'menuStyle' => gas_menu_style($cfg['MENU_STYLE'] ?? 'theme'),
+     'hideIncompatible' => $hideIncompatible, 'hideLanguages' => $hideLanguages, 'langMode' => gas_lang_mode($cfg['LANG_MODE'] ?? 'hide'), 'menuStyle' => gas_menu_style($cfg['MENU_STYLE'] ?? 'theme'), 'cardButtons' => gas_card_buttons($cfg['CARD_BUTTONS'] ?? 'tint'),
      // when CA last synced its feed (the store's own check for new and updated
      // apps) and when the last star scan ran, for the toolbar's Updated stamp
      'feedAt' => (int)@filemtime("$caTmp/templates_new.json"),
@@ -776,4 +796,3 @@ if ($feedReady && $out) {
     if (@file_put_contents($tmp, $gz) !== false) @rename($tmp, $cacheFile);
 }
 send_body($gz);
-
